@@ -1,0 +1,22 @@
+# Runs the whole site in containers: docker compose up --build, then open http://localhost:4280
+services:
+  analytics:
+    build: ./analytics
+    volumes:
+      - ./results:/results:ro
+      - analytics-data:/data
+  web:
+    image: node:22-alpine
+    working_dir: /app
+    command: node gateway/server.mjs
+    environment:
+      HOST: 0.0.0.0
+      ANALYTICS_URL: http://analytics:4290
+    volumes:
+      - ./:/app
+    ports:
+      - "127.0.0.1:4280:4280"
+    depends_on:
+      - analytics
+volumes:
+  analytics-data:

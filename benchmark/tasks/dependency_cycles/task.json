@@ -1,0 +1,1 @@
+{"id": "dependency_cycles", "title": "Dependency resolver crashes and duplicates packages", "difficulty": "hard", "skills": ["graph algorithms", "cycle detection", "multiple bugs across files"]}

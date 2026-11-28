@@ -1,0 +1,199 @@
+{
+  "config": "nim:mistralai/mistral-large-4-1t-a52b",
+  "model": "nim:mistralai/mistral-large-4-1t-a52b",
+  "strategy": "solo",
+  "attempts": 1,
+  "task": "async_gather",
+  "difficulty": "hard",
+  "resolved": true,
+  "visible_passed": true,
+  "hidden_passed": true,
+  "hidden_tests_passed": 9,
+  "hidden_tests_total": 9,
+  "hidden_output": ".........\n----------------------------------------------------------------------\nRan 9 tests in 0.867s\n\nOK",
+  "finished": true,
+  "self_accepted": true,
+  "attempts_used": 1,
+  "chosen_attempt": 1,
+  "steps": 10,
+  "seconds": 719.5,
+  "prompt_tokens": 33365,
+  "completion_tokens": 7034,
+  "cost": 0.0,
+  "files_changed": [
+    "aiotools/mapping.py",
+    "aiotools/pool.py"
+  ],
+  "summary": "Root cause: `amap` built its factories with `lambda: fn(item)` inside a loop, so every closure captured the *same* loop variable and all jobs ran the last item (hence `[40, 40, 40, 40]`); `bounded_gather` (whose body was truncated/unimplemented in the repo) had no ordering, no limit validation, and no failure handling. Fix: `amap` now binds each item with a default argument (`lambda item=item: fn(item)`) and delegates to `bounded_gather`. `bounded_gather` was implemented as a worker-pool: it validates `limit < 1` -> `ValueError`, returns `[]` for empty input, spawns `min(limit, len(factories))` workers (or one per factory when `limit=None`) that pull `(index, factory)` pairs from a shared iterator \u2014 so a factory is only invoked when its job actually starts and at most `limit` jobs run at once \u2014 and stores each result at its input index so results come back in input order. On any job failure the worker sets a `failed` flag synchronously (so no further job is started), and the outer `asyncio.gather` cancels all workers, awaits their cancellation, and re-raises the original exception. Verified: input-order results, peak concurrency == limit (and == n when unlimited), lazy factory invocation, `ValueError` for limit < 1, empty input -> `[]`, cancellation of running jobs and no start of pending jobs on error, plus the repo test suite passes.",
+  "error": "",
+  "patch": "--- a/aiotools/mapping.py\n+++ b/aiotools/mapping.py\n@@ -4,7 +4,9 @@\n \n \n async def amap(fn: Callable[[Any], Awaitable[Any]], items: Iterable[Any], limit: int | None = None) -> list[Any]:\n-    factories = []\n-    for item in items:\n-        factories.append(lambda: fn(item))\n+    \"\"\"Like ``[await fn(item) for item in items]`` but with a concurrency limit.\"\"\"\n+    items = list(items)\n+    # Bind the item now: a plain ``lambda: fn(item)`` would capture the loop\n+    # variable by reference and every factory would see the last item.\n+    factories = [(lambda item=item: fn(item)) for item in items]\n     return await bounded_gather(factories, limit)\n--- a/aiotools/pool.py\n+++ b/aiotools/pool.py\n@@ -3,14 +3,47 @@\n \n \n async def bounded_gather(factories: Iterable[Callable[[], Awaitable[Any]]], limit: int | None = None) -> list[Any]:\n-    \"\"\"Run the jobs created by ``factories`` with at most ``limit`` running at once.\"\"\"\n+    \"\"\"Run the jobs created by ``factories`` with at most ``limit`` running at once.\n+\n+    The results are returned in the same order as ``factories``.  A factory is only\n+    called once its job actually starts, so at most ``limit`` jobs are ever started\n+    early.  If any job raises, every other running job is cancelled, jobs that have\n+    not started yet are never started, and the original exception is re-raised.\n+    \"\"\"\n+    if limit is not None and limit < 1:\n+        raise ValueError(f\"limit must be >= 1 or None, got {limit!r}\")\n+\n     factories = list(factories)\n-    sem = asyncio.Semaphore(limit or len(factories) or 1)\n-    results: list[Any] = []\n+    if not factories:\n+        return []\n \n-    async def run(factory):\n-        async with sem:\n-            results.append(await factory())\n+    worker_count = len(factories) if limit is None else min(limit, len(factories))\n+    results: list[Any] = [None] * len(factories)\n+    pending = iter(enumerate(factories))\n+    failed = False\n \n-    await asyncio.gather(*(run(f) for f in factories))\n+    async def worker() -> None:\n+        nonlocal failed\n+        while not failed:\n+            try:\n+                index, factory = next(pending)\n+            except StopIteration:\n+                return\n+            try:\n+                results[index] = await factory()\n+            except BaseException:\n+                # Mark the failure synchronously so that no other worker picks up\n+                # another job before we get a chance to cancel it.\n+                failed = True\n+                raise\n+\n+    workers = [asyncio.ensure_future(worker()) for _ in range(worker_count)]\n+    try:\n+        await asyncio.gather(*workers)\n+    except BaseException:\n+        for w in workers:\n+            w.cancel()\n+        # Let the cancellations settle before propagating the original error.\n+        await asyncio.gather(*workers, return_exceptions=True)\n+        raise\n     return results\n",
+  "attempt_log": [
+    {
+      "attempt": 1,
+      "finished": true,
+      "changed_code": true,
+      "visible_tests_pass": true,
+      "reviewer_approved": null,
+      "error": "",
+      "accepted": true,
+      "summary": "Root cause: `amap` built its factories with `lambda: fn(item)` inside a loop, so every closure captured the *same* loop variable and all jobs ran the last item (hence `[40, 40, 40, 40]`); `bounded_gather` (whose body was truncated/unimplemented in the repo) had no ordering, no limit validation, and no failure handling. Fix: `amap` now binds each item with a default argument (`lambda item=item: fn(item)`) and delegates to `bounded_gather`. `bounded_gather` was implemented as a worker-pool: it validates `limit < 1` -> `ValueError`, returns `[]` for empty input, spawns `min(limit, len(factories))` workers (or one per factory when `limit=None`) that pull `(index, factory)` pairs from a shared iterator \u2014 so a factory is only invoked when its job actually starts and at most `limit` jobs run at once \u2014 and stores each result at its input index so results come back in input order. On any job failure the worker sets a `failed` flag synchronously (so no further job is started), and the outer `asyncio.gather` cancels all workers, awaits their cancellation, and re-raises the original exception. Verified: input-order results, peak concurrency == limit (and == n when unlimited), lazy factory invocation, `ValueError` for limit < 1, empty input -> `[]`, cancellation of running jobs and no start of pending jobs on error, plus the repo test suite passes."
+    }
+  ],
+  "outcome": "resolved",
+  "trajectory": [
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 1,
+      "thought": "",
+      "tool": "list_files",
+      "args": {
+        "path": "."
+      },
+      "output": "aiotools/__init__.py  (4 lines)\naiotools/mapping.py  (10 lines)\naiotools/pool.py  (16 lines)\ntests/__init__.py  (0 lines)\ntests/test_basic.py  (19 lines)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "aiotools/mapping.py"
+      },
+      "output": "aiotools/mapping.py (lines 1-10 of 10)\n   1 | from typing import Any, Awaitable, Callable, Iterable\n   2 | \n   3 | from .pool import bounded_gather\n   4 | \n   5 | \n   6 | async def amap(fn: Callable[[Any], Awaitable[Any]], items: Iterable[Any], limit: int | None = None) -> list[Any]:\n   7 |     factories = []\n   8 |     for item in items:\n   9 |         factories.append(lambda: fn(item))\n  10 |     return await bounded_gather(factories, limit)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "aiotools/pool.py"
+      },
+      "output": "aiotools/pool.py (lines 1-16 of 16)\n   1 | import asyncio\n   2 | from typing import Any, Awaitable, Callable, Iterable\n   3 | \n   4 | \n   5 | async def bounded_gather(factories: Iterable[Callable[[], Awaitable[Any]]], limit: int | None = None) -> list[Any]:\n   6 |     \"\"\"Run the jobs created by ``factories`` with at most ``limit`` running at once.\"\"\"\n   7 |     factories = list(factories)\n   8 |     sem = asyncio.Semaphore(limit or len(factories) or 1)\n   9 |     results: list[Any] = []\n  10 | \n  11 |     async def run(factory):\n  12 |         async with sem:\n  13 |             results.append(await factory())\n  14 | \n  15 |     await asyncio.gather(*(run(f) for f in factories))\n  16 |     return results"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "aiotools/__init__.py"
+      },
+      "output": "aiotools/__init__.py (lines 1-4 of 4)\n   1 | from .mapping import amap\n   2 | from .pool import bounded_gather\n   3 | \n   4 | __all__ = [\"amap\", \"bounded_gather\"]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "tests/test_basic.py"
+      },
+      "output": "tests/test_basic.py (lines 1-19 of 19)\n   1 | import asyncio\n   2 | import unittest\n   3 | \n   4 | from aiotools import amap, bounded_gather\n   5 | \n   6 | \n   7 | async def value(v):\n   8 |     return v\n   9 | \n  10 | \n  11 | class TestBasic(unittest.TestCase):\n  12 |     def test_instant_jobs(self):\n  13 |         out = asyncio.run(bounded_gather([lambda: value(1), lambda: value(2), lambda: value(3)], limit=2))\n  14 |         self.assertEqual(sorted(out), [1, 2, 3])\n  15 | \n  16 |     def test_amap_single(self):\n  17 |         async def double(x):\n  18 |             return 2 * x\n  19 |         self.assertEqual(asyncio.run(amap(double, [21])), [42])"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 3,
+      "thought": "Now let me reproduce the bugs:",
+      "tool": "run_python",
+      "args": {
+        "code": "import asyncio\nfrom aiotools import amap, bounded_gather\n\nasync def fetch(x):\n    await asyncio.sleep(0.01 * (5 - x))\n    return x * 10\n\nasync def main():\n    print(\"amap:\", await amap(fetch, [1, 2, 3, 4], limit=2))\n    print(\"gather order:\", await bounded_gather([lambda: fetch(x) for x in [1,2,3,4]], limit=2))\n    try:\n        await bounded_gather([lambda: fetch(1)], limit=0)\n    except ValueError as e:\n        print(\"limit=0 ValueError:\", e)\n    else:\n        print(\"limit=0: no error!\")\n\n    # error propagation / background jobs\n    started = []\n    async def boom():\n        started.append(\"boom\")\n        await asyncio.sleep(0.05)\n        raise RuntimeError(\"boom\")\n    async def slow():\n        started.append(\"slow\")\n        await asyncio.sleep(0.2)\n        started.append(\"slow-done\")\n        return 1\n    try:\n        await bounded_gather([lambda: boom(), lambda: slow(), lambda: slow()], limit=3)\n    except RuntimeError as e:\n        print(\"raised:\", e)\n    await asyncio.sleep(0.3)\n    print(\"started:\", started)\n\nasyncio.run(main())\n"
+      },
+      "output": "exit code 0\namap: [40, 40, 40, 40]\ngather order: [40, 40, 40, 40]\nlimit=0: no error!\nraised: boom\nstarted: ['boom', 'slow', 'slow', 'slow-done', 'slow-done']"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 4,
+      "thought": "All four bugs confirmed. Now let me write the fix:",
+      "tool": "write_file",
+      "args": {
+        "path": "aiotools/pool.py",
+        "content": "import asyncio\nfrom typing import Any, Awaitable, Callable, Iterable\n\n\nasync def bounded_gather(factories: Iterable[Callable[[], Awaitable[Any]]], limit: int | None = None) -> list[Any]:\n    \"\"\"Run the jobs created by ``factories`` with at most ``limit`` running at once.\n\n    The results are returned in the same order as ``factories``.  A factory is only\n    called once its job actually starts, so at most ``limit`` jobs are ever started\n    early.  If any job raises, every other running job is cancelled, jobs that have\n    not started yet are never started, and the original exception is re-raised.\n    \"\"\"\n    if limit is not None and limit < 1:\n        raise ValueError(f\"limit must be >= 1 or None, got {limit!r}\")\n\n    factories = list(factories)\n    if not factories:\n        return []\n\n    worker_count = len(factories) if limit is None else min(limit, len(factories))\n    results: list[Any] = [None] * len(factories)\n    pending = iter(enumerate(factories))\n    failed = False\n\n    async def worker() -> None:\n        nonlocal failed\n        while not failed:\n            try:\n                index, factory = next(pending)\n            except StopIteration:\n                return\n            try:\n                results[index] = await factory()\n            except BaseException:\n                # Mark the failure synchronously so that no other worker picks up\n                # another job before we get a chance to cancel it.\n                failed = True\n                raise\n\n    workers = [asyncio.ensure_future(worker()) for _ in range(worker_count)]\n    try:\n        await asyncio.gather(*workers)\n    except BaseException:\n        for w in workers:\n            w.cancel()\n        # Let the cancellations settle before propagating the original error.\n        await asyncio.gather(*workers, return_exceptions=True)\n        raise\n    return results\n"
+      },
+      "output": "Wrote aiotools/pool.py (49 lines)."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 4,
+      "thought": "All four bugs confirmed. Now let me write the fix:",
+      "tool": "write_file",
+      "args": {
+        "path": "aiotools/mapping.py",
+        "content": "from typing import Any, Awaitable, Callable, Iterable\n\nfrom .pool import bounded_gather\n\n\nasync def amap(fn: Callable[[Any], Awaitable[Any]], items: Iterable[Any], limit: int | None = None) -> list[Any]:\n    \"\"\"Like ``[await fn(item) for item in items]`` but with a concurrency limit.\"\"\"\n    items = list(items)\n    # Bind the item now: a plain ``lambda: fn(item)`` would capture the loop\n    # variable by reference and every factory would see the last item.\n    factories = [(lambda item=item: fn(item)) for item in items]\n    return await bounded_gather(factories, limit)\n"
+      },
+      "output": "Wrote aiotools/mapping.py (12 lines)."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 5,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "import asyncio\nfrom aiotools import amap, bounded_gather\n\nasync def fetch(x):\n    await asyncio.sleep(0.01 * (5 - x))\n    return x * 10\n\nasync def main():\n    print(\"amap:\", await amap(fetch, [1, 2, 3, 4], limit=2))\n    print(\"gather order:\", await bounded_gather([lambda: fetch(x) for x in [1,2,3,4]], limit=2))\n    print(\"empty:\", await bounded_gather([], limit=2), await amap(fetch, []))\n    print(\"no limit:\", await amap(fetch, [1,2,3,4]))\n    for bad in (0, -1):\n        try:\n            await bounded_gather([lambda: fetch(1)], limit=bad)\n        except ValueError as e:\n            print(f\"limit={bad} -> ValueError:\", e)\n        else:\n            print(f\"limit={bad} -> NO ERROR (bug)\")\n        try:\n            await amap(fetch, [1], limit=bad)\n        except ValueError as e:\n            print(f\"amap limit={bad} -> ValueError:\", e)\n        else:\n            print(f\"amap limit={bad} -> NO ERROR (bug)\")\n\n    # concurrency check: at most `limit` running, and limit do run concurrently\n    running = 0\n    peak = 0\n    async def job(i):\n        nonlocal running, peak\n        running += 1\n        peak = max(peak, running)\n        await asyncio.sleep(0.02)\n        running -= 1\n        return i\n    print(\"peak with limit=2:\", await bounded_gather([lambda i=i: job(i) for i in range(6)], limit=2) and peak)\n    peak = 0\n    print(\"peak with limit=None:\", await bounded_gather([lambda i=i: job(i) for i in range(6)]) and peak)\n\n    # factory called only when job starts\n    calls = []\n    async def tracked(i):\n        calls.append(i)\n        await asyncio.sleep(0.01)\n        return i\n    print(\"started:\", await bounded_gather([lambda i=i: tracked(i) for i in range(5)], limit=2), \"calls:\", calls)\n\n    # error propagation / cancellation\n    started = []\n    async def boom():\n        started.append(\"boom\")\n        await asyncio.sleep(0.02)\n        raise RuntimeError(\"boom\")\n    async def slow():\n        started.append(\"slow\")\n        try:\n            await asyncio.sleep(0.2)\n        except asyncio.CancelledError:\n            started.append(\"slow-cancelled\")\n            raise\n        started.append(\"slow-done\")\n        return 1\n    try:\n        await bounded_gather([lambda: boom(), lambda: slow(), lambda: slow(), lambda: slow()], limit=3)\n    except RuntimeError as e:\n        print(\"raised:\", e)\n    await asyncio.sleep(0.3)\n    print(\"started:\", started)\n    assert \"slow-done\" not in started, \"background job completed!\"\n\nasyncio.run(main())\nprint(\"ALL OK\")\n"
+      },
+      "output": "exit code 0\namap: [10, 20, 30, 40]\ngather order: [40, 40, 40, 40]\nempty: [] []\nno limit: [10, 20, 30, 40]\nlimit=0 -> ValueError: limit must be >= 1 or None, got 0\namap limit=0 -> ValueError: limit must be >= 1 or None, got 0\nlimit=-1 -> ValueError: limit must be >= 1 or None, got -1\namap limit=-1 -> ValueError: limit must be >= 1 or None, got -1\npeak with limit=2: 2\npeak with limit=None: 6\nstarted: [0, 1, 2, 3, 4] calls: [0, 1, 2, 3, 4]\nraised: boom\nstarted: ['boom', 'slow', 'slow', 'slow-cancelled', 'slow-cancelled']\nALL OK"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 6,
+      "thought": "The `gather order` line in my test used the same closure-capture mistake in the test lambdas. Let me verify ordering properly:",
+      "tool": "run_python",
+      "args": {
+        "code": "import asyncio\nfrom aiotools import bounded_gather\n\nasync def fetch(x):\n    await asyncio.sleep(0.01 * (5 - x))\n    return x * 10\n\nasync def main():\n    factories = [(lambda x=x: fetch(x)) for x in [1, 2, 3, 4]]\n    print(\"order:\", await bounded_gather(factories, limit=2))\n    print(\"order no limit:\", await bounded_gather(factories))\n    # completion order is 4,3,2,1 -> results must still be input order\n    factories2 = [(lambda x=x: fetch(x)) for x in [4, 3, 2, 1]]\n    print(\"order reversed input:\", await bounded_gather(factories2, limit=2))\n    # non-awaitable-returning factory? factories must return awaitables; check coroutines\n    print(\"coroutine factories:\", await bounded_gather([fetch(1), fetch(2)], limit=1) if False else await bounded_gather([(lambda: fetch(i)) for i in [1,2]], limit=1))\n\nasyncio.run(main())\n"
+      },
+      "output": "exit code 0\norder: [10, 20, 30, 40]\norder no limit: [10, 20, 30, 40]\norder reversed input: [40, 30, 20, 10]\ncoroutine factories: [20, 20]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 7,
+      "thought": "All correct (the last line's `[20, 20]` is my test snippet's own closure capture, not the library). Now the repo test suite:",
+      "tool": "run_tests",
+      "args": {},
+      "output": "ALL TESTS PASSED\n..\n----------------------------------------------------------------------\nRan 2 tests in 0.004s\n\nOK"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 8,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "import asyncio\nfrom aiotools import bounded_gather, amap\n\nasync def main():\n    # factory raising synchronously\n    def bad():\n        raise KeyError(\"sync\")\n    started = []\n    async def slow():\n        started.append(1)\n        await asyncio.sleep(0.1)\n    try:\n        await bounded_gather([lambda: bad(), lambda: slow(), lambda: slow()], limit=3)\n    except KeyError as e:\n        print(\"sync raise propagated:\", e, \"started:\", started)\n\n    # outer cancellation\n    async def slow2():\n        await asyncio.sleep(5)\n    t = asyncio.ensure_future(bounded_gather([lambda: slow2() for _ in range(3)], limit=2))\n    await asyncio.sleep(0.05)\n    t.cancel()\n    try:\n        await t\n    except asyncio.CancelledError:\n        print(\"outer cancellation propagates cleanly\")\n\n    # amap with generator input\n    async def d(x): return x + 1\n    print(\"amap gen:\", await amap(d, (i for i in range(4)), limit=2))\n    # limit > len\n    print(\"limit>len:\", await amap(d, [1,2], limit=10))\n\nasyncio.run(main())\n"
+      },
+      "output": "exit code 0\nsync raise propagated: 'sync' started: []\nouter cancellation propagates cleanly\namap gen: [1, 2, 3, 4]\nlimit>len: [2, 3]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 9,
+      "thought": "All requirements verified. Final state of the fix:",
+      "tool": "read_file",
+      "args": {
+        "path": "aiotools/pool.py"
+      },
+      "output": "aiotools/pool.py (lines 1-49 of 49)\n   1 | import asyncio\n   2 | from typing import Any, Awaitable, Callable, Iterable\n   3 | \n   4 | \n   5 | async def bounded_gather(factories: Iterable[Callable[[], Awaitable[Any]]], limit: int | None = None) -> list[Any]:\n   6 |     \"\"\"Run the jobs created by ``factories`` with at most ``limit`` running at once.\n   7 | \n   8 |     The results are returned in the same order as ``factories``.  A factory is only\n   9 |     called once its job actually starts, so at most ``limit`` jobs are ever started\n  10 |     early.  If any job raises, every other running job is cancelled, jobs that have\n  11 |     not started yet are never started, and the original exception is re-raised.\n  12 |     \"\"\"\n  13 |     if limit is not None and limit < 1:\n  14 |         raise ValueError(f\"limit must be >= 1 or None, got {limit!r}\")\n  15 | \n  16 |     factories = list(factories)\n  17 |     if not factories:\n  18 |         return []\n  19 | \n  20 |     worker_count = len(factories) if limit is None else min(limit, len(factories))\n  21 |     results: list[Any] = [None] * len(factories)\n  22 |     pending = iter(enumerate(factories))\n  23 |     failed = False\n  24 | \n  25 |     async def worker() -> None:\n  26 |         nonlocal failed\n  27 |         while not failed:\n  28 |             try:\n  29 |                 index, factory = next(pending)\n  30 |             except StopIteration:\n  31 |                 return\n  32 |             try:\n  33 |                 results[index] = await factory()\n  34 |             except BaseException:\n  35 |                 # Mark the failure synchronously so that no other worker picks up\n  36 |                 # another job before we get a chance to cancel it.\n  37 |                 failed = True\n  38 |                 raise\n  39 | \n  40 |     workers = [asyncio.ensure_future(worker()) for _ in range(worker_count)]\n  41 |     try:\n  42 |         await asyncio.gather(*workers)\n  43 |     except BaseException:\n  44 |         for w in workers:\n  45 |             w.cancel()\n  46 |         # Let the cancellations settle before propagating the original error.\n  47 |         await asyncio.gather(*workers, return_exceptions=True)\n  48 |         raise\n  49 |     return results"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 10,
+      "thought": "",
+      "tool": "finish",
+      "args": {
+        "summary": "Root cause: `amap` built its factories with `lambda: fn(item)` inside a loop, so every closure captured the *same* loop variable and all jobs ran the last item (hence `[40, 40, 40, 40]`); `bounded_gather` (whose body was truncated/unimplemented in the repo) had no ordering, no limit validation, and no failure handling. Fix: `amap` now binds each item with a default argument (`lambda item=item: fn(item)`) and delegates to `bounded_gather`. `bounded_gather` was implemented as a worker-pool: it validates `limit < 1` -> `ValueError`, returns `[]` for empty input, spawns `min(limit, len(factories))` workers (or one per factory when `limit=None`) that pull `(index, factory)` pairs from a shared iterator \u2014 so a factory is only invoked when its job actually starts and at most `limit` jobs run at once \u2014 and stores each result at its input index so results come back in input order. On any job failure the worker sets a `failed` flag synchronously (so no further job is started), and the outer `asyncio.gather` cancels all workers, awaits their cancellation, and re-raises the original exception. Verified: input-order results, peak concurrency == limit (and == n when unlimited), lazy factory invocation, `ValueError` for limit < 1, empty input -> `[]`, cancellation of running jobs and no start of pending jobs on error, plus the repo test suite passes."
+      },
+      "output": "Done."
+    }
+  ]
+}

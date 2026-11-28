@@ -1,0 +1,1 @@
+{"id": "semver_ordering", "title": "latest() picks the wrong version", "difficulty": "hard", "skills": ["spec compliance", "ordering", "root cause in another module"]}

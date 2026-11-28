@@ -1,0 +1,1 @@
+{"id": "lru_cache_recency", "title": "LRU cache evicts the wrong entries", "difficulty": "medium", "skills": ["data structures", "multiple bugs"]}

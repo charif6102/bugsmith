@@ -1,0 +1,46 @@
+{
+  "specs": [
+    {
+      "model": "nim:nvidia/nemotron-3-ultra-550b-a55b",
+      "strategy": "solo",
+      "attempts": 1,
+      "role_models": {},
+      "label": "nim:nvidia/nemotron-3-ultra-550b-a55b"
+    },
+    {
+      "model": "nim:mistralai/mistral-large-4-1t-a52b",
+      "strategy": "solo",
+      "attempts": 1,
+      "role_models": {},
+      "label": "nim:mistralai/mistral-large-4-1t-a52b"
+    }
+  ],
+  "tasks": [
+    "async_gather",
+    "business_days",
+    "config_layers",
+    "csv_quoting",
+    "dependency_cycles",
+    "eventbus_once",
+    "json_pointer",
+    "lru_cache_recency",
+    "markdown_toc",
+    "meeting_rooms",
+    "money_split",
+    "retry_backoff",
+    "semver_ordering",
+    "token_bucket",
+    "url_router"
+  ],
+  "solve_config": {
+    "strategy": "solo",
+    "attempts": 1,
+    "max_steps": 30,
+    "planner_steps": 15,
+    "reviewer_steps": 15,
+    "review_rounds": 2,
+    "max_cost": null,
+    "verbose": true
+  },
+  "started": "2026-11-28 09:34:40"
+}

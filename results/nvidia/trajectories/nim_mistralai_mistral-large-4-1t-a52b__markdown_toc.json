@@ -1,0 +1,108 @@
+{
+  "config": "nim:mistralai/mistral-large-4-1t-a52b",
+  "model": "nim:mistralai/mistral-large-4-1t-a52b",
+  "strategy": "solo",
+  "attempts": 1,
+  "task": "markdown_toc",
+  "difficulty": "medium",
+  "resolved": false,
+  "visible_passed": true,
+  "hidden_passed": false,
+  "hidden_tests_passed": 0,
+  "hidden_tests_total": 7,
+  "hidden_output": "ent 1:\n(1, 'X', 'x')\n\n- [(2, '', ''), (1, 'X', 'x')]\n+ [(1, 'X', 'x')]\n\n======================================================================\nFAIL: test_fenced_code (_hidden.test_hidden.TestHidden.test_fenced_code)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\pc\\AppData\\Local\\Temp\\bugsmith_rwr7274j\\markdown_toc\\_hidden\\test_hidden.py\", line 26, in test_fenced_code\n    self.assertEqual([t for _, t, _ in toc(md)], [\"A\", \"B\"])\nAssertionError: Lists differ: ['A', 'not a heading', 'nope', 'still code', 'B'] != ['A', 'B']\n\nFirst differing element 1:\n'not a heading'\n'B'\n\nFirst list contains 3 additional elements.\nFirst extra element 2:\n'nope'\n\n- ['A', 'not a heading', 'nope', 'still code', 'B']\n+ ['A', 'B']\n\n======================================================================\nFAIL: test_indented_heading_and_tabs (_hidden.test_hidden.TestHidden.test_indented_heading_and_tabs)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\pc\\AppData\\Local\\Temp\\bugsmith_rwr7274j\\markdown_toc\\_hidden\\test_hidden.py\", line 29, in test_indented_heading_and_tabs\n    self.assertEqual(toc(\"   ## Indented\\n#\\tTabbed\\n\"), [(2, \"Indented\", \"indented\"), (1, \"Tabbed\", \"tabbed\")])\nAssertionError: Lists differ: [(1, 'Tabbed', 'tabbed')] != [(2, 'Indented', 'indented'), (1, 'Tabbed', 'tabbed')]\n\nFirst differing element 0:\n(1, 'Tabbed', 'tabbed')\n(2, 'Indented', 'indented')\n\nSecond list contains 1 additional elements.\nFirst extra element 1:\n(1, 'Tabbed', 'tabbed')\n\n- [(1, 'Tabbed', 'tabbed')]\n+ [(2, 'Indented', 'indented'), (1, 'Tabbed', 'tabbed')]\n\n======================================================================\nFAIL: test_not_headings (_hidden.test_hidden.TestHidden.test_not_headings)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\pc\\AppData\\Local\\Temp\\bugsmith_rwr7274j\\markdown_toc\\_hidden\\test_hidden.py\", line 18, in test_not_headings\n    self.assertEqual([t for _, t, _ in toc(md)], [\"Real\"])\nAssertionError: Lists differ: ['hashtag', '# seven', 'Real'] != ['Real']\n\nFirst differing element 0:\n'hashtag'\n'Real'\n\nFirst list contains 2 additional elements.\nFirst extra element 1:\n'# seven'\n\n- ['hashtag', '# seven', 'Real']\n+ ['Real']\n\n======================================================================\nFAIL: test_slug_rules (_hidden.test_hidden.TestHidden.test_slug_rules)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\pc\\AppData\\Local\\Temp\\bugsmith_rwr7274j\\markdown_toc\\_hidden\\test_hidden.py\", line 9, in test_slug_rules\n    self.assertEqual(slugify(\"Caf\u00e9 au lait\"), \"caf\u00e9-au-lait\")\nAssertionError: 'caf-au-lait' != 'caf\u00e9-au-lait'\n- caf-au-lait\n+ caf\u00e9-au-lait\n?    +\n\n\n----------------------------------------------------------------------\nRan 7 tests in 0.011s\n\nFAILED (failures=7)",
+  "finished": false,
+  "self_accepted": false,
+  "attempts_used": 1,
+  "chosen_attempt": 1,
+  "steps": 4,
+  "seconds": 3406.3,
+  "prompt_tokens": 4897,
+  "completion_tokens": 1523,
+  "cost": 0.0,
+  "files_changed": [],
+  "summary": "",
+  "error": "LLM error: LLMError: Request failed after 10 attempts: The read operation timed out",
+  "patch": "",
+  "attempt_log": [
+    {
+      "attempt": 1,
+      "finished": false,
+      "changed_code": false,
+      "visible_tests_pass": true,
+      "reviewer_approved": null,
+      "error": "LLM error: LLMError: Request failed after 10 attempts: The read operation timed out",
+      "accepted": false,
+      "summary": ""
+    }
+  ],
+  "outcome": "api_error",
+  "trajectory": [
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 1,
+      "thought": "",
+      "tool": "list_files",
+      "args": {
+        "path": "."
+      },
+      "output": "mdtoc/__init__.py  (4 lines)\nmdtoc/slug.py  (7 lines)\nmdtoc/toc.py  (31 lines)\ntests/__init__.py  (0 lines)\ntests/test_basic.py  (15 lines)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "mdtoc/toc.py"
+      },
+      "output": "mdtoc/toc.py (lines 1-31 of 31)\n   1 | import re\n   2 | \n   3 | from .slug import slugify\n   4 | \n   5 | HEADING = re.compile(r\"(#{1,6})\\s*(.+)\")\n   6 | \n   7 | \n   8 | def toc(markdown: str) -> list[tuple[int, str, str]]:\n   9 |     out = []\n  10 |     seen: dict[str, int] = {}\n  11 |     for line in markdown.splitlines():\n  12 |         m = HEADING.match(line)\n  13 |         if not m:\n  14 |             continue\n  15 |         level, text = len(m.group(1)), m.group(2).strip()\n  16 |         slug = slugify(text)\n  17 |         if slug in seen:\n  18 |             seen[slug] += 1\n  19 |             slug = f\"{slug}-{seen[slug]}\"\n  20 |         else:\n  21 |             seen[slug] = 0\n  22 |         out.append((level, text, slug))\n  23 |     return out\n  24 | \n  25 | \n  26 | def render_toc(markdown: str) -> str:\n  27 |     entries = toc(markdown)\n  28 |     if not entries:\n  29 |         return \"\"\n  30 |     base = min(level for level, _, _ in entries)\n  31 |     return \"\\n\".join(f\"{'  ' * (level - base)}- [{text}](#{slug})\" for level, text, slug in entries)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "mdtoc/slug.py"
+      },
+      "output": "mdtoc/slug.py (lines 1-7 of 7)\n   1 | import re\n   2 | \n   3 | \n   4 | def slugify(text: str) -> str:\n   5 |     text = text.strip().lower()\n   6 |     text = re.sub(r\"[^a-z0-9 -]\", \"\", text)\n   7 |     return text.replace(\" \", \"-\")"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "mdtoc/__init__.py"
+      },
+      "output": "mdtoc/__init__.py (lines 1-4 of 4)\n   1 | from .slug import slugify\n   2 | from .toc import render_toc, toc\n   3 | \n   4 | __all__ = [\"render_toc\", \"slugify\", \"toc\"]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "tests/test_basic.py"
+      },
+      "output": "tests/test_basic.py (lines 1-15 of 15)\n   1 | import unittest\n   2 | \n   3 | from mdtoc import render_toc, slugify, toc\n   4 | \n   5 | \n   6 | class TestBasic(unittest.TestCase):\n   7 |     def test_slug(self):\n   8 |         self.assertEqual(slugify(\"Getting Started\"), \"getting-started\")\n   9 | \n  10 |     def test_toc(self):\n  11 |         md = \"# Title\\n\\nText\\n\\n## Install\\n\\n## Usage\\n\"\n  12 |         self.assertEqual(toc(md), [(1, \"Title\", \"title\"), (2, \"Install\", \"install\"), (2, \"Usage\", \"usage\")])\n  13 | \n  14 |     def test_render(self):\n  15 |         self.assertEqual(render_toc(\"# A\\n## B\\n\"), \"- [A](#a)\\n  - [B](#b)\")"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 3,
+      "thought": "Now let me write a reproduction script to confirm the bugs:",
+      "tool": "run_python",
+      "args": {
+        "code": "from mdtoc import toc, slugify\n\nmd = \"\"\"# Title\n\n```bash\n# comment in code\n```\n\n#hashtag\n####### seven hashes\n\n## Install ##\n\n## C# #\n\n### Caf\u00e9\n\n#### snake_case\n\n## Intro\n## Intro\n## Intro-1\n\"\"\"\nfor e in toc(md):\n    print(e)\nprint(repr(slugify(\"Caf\u00e9\")), repr(slugify(\"snake_case\")))\n"
+      },
+      "output": "exit code 0\n(1, 'Title', 'title')\n(1, 'comment in code', 'comment-in-code')\n(1, 'hashtag', 'hashtag')\n(6, '# seven hashes', '-seven-hashes')\n(2, 'Install ##', 'install-')\n(2, 'C# #', 'c-')\n(3, 'Caf\u00e9', 'caf')\n(4, 'snake_case', 'snakecase')\n(2, 'Intro', 'intro')\n(2, 'Intro', 'intro-1')\n(2, 'Intro-1', 'intro-1')\n'caf' 'snakecase'"
+    }
+  ]
+}

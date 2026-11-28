@@ -1,0 +1,232 @@
+{
+  "config": "nim:nvidia/nemotron-3-ultra-550b-a55b",
+  "model": "nim:nvidia/nemotron-3-ultra-550b-a55b",
+  "strategy": "solo",
+  "attempts": 1,
+  "task": "money_split",
+  "difficulty": "hard",
+  "resolved": false,
+  "visible_passed": true,
+  "hidden_passed": false,
+  "hidden_tests_passed": 4,
+  "hidden_tests_total": 5,
+  "hidden_output": "...F.\n======================================================================\nFAIL: test_negative_refund (_hidden.test_hidden.TestHidden.test_negative_refund)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\pc\\AppData\\Local\\Temp\\bugsmith_tq13e5w7\\money_split\\_hidden\\test_hidden.py\", line 35, in test_negative_refund\n    self.assertEqual(parts[0], \"-3.34\")\nAssertionError: '-3.33' != '-3.34'\n- -3.33\n?     ^\n+ -3.34\n?     ^\n\n\n----------------------------------------------------------------------\nRan 5 tests in 0.003s\n\nFAILED (failures=1)",
+  "finished": true,
+  "self_accepted": true,
+  "attempts_used": 1,
+  "chosen_attempt": 1,
+  "steps": 17,
+  "seconds": 153.3,
+  "prompt_tokens": 67448,
+  "completion_tokens": 3900,
+  "cost": 0.0,
+  "files_changed": [
+    "billing/money.py",
+    "billing/split.py"
+  ],
+  "summary": "The bug had two root causes:\n\n1. **Floating-point precision in `to_cents`**: Using `float(amount) * 100` caused precision errors (e.g., `float(\"0.29\") * 100 = 28.999...` which truncates to 28). Fixed by parsing the decimal string directly without floating-point arithmetic.\n\n2. **Missing remainder distribution in `split_bill`**: The original code gave everyone the same share (`cents // n`), losing the remainder cents. Fixed by distributing the remainder (`cents % n`) as +1 cent to the first `remainder` parts, ensuring the parts sum exactly to the total and larger parts come first. This works correctly for both positive and negative amounts due to Python's floor division semantics.",
+  "error": "",
+  "patch": "--- a/billing/money.py\n+++ b/billing/money.py\n@@ -3,7 +3,21 @@\n \n def to_cents(amount: str) -> int:\n     \"\"\"Convert a decimal string like \"19.99\" into integer cents.\"\"\"\n-    return int(float(amount) * 100)\n+    if amount.startswith('-'):\n+        sign = -1\n+        amount = amount[1:]\n+    else:\n+        sign = 1\n+    \n+    if '.' in amount:\n+        dollars, cents = amount.split('.')\n+        # Pad cents to 2 digits\n+        cents = (cents + '00')[:2]\n+    else:\n+        dollars = amount\n+        cents = '00'\n+    \n+    return sign * (int(dollars) * 100 + int(cents))\n \n \n def format_cents(cents: int) -> str:\n--- a/billing/split.py\n+++ b/billing/split.py\n@@ -7,4 +7,11 @@\n         raise ValueError(\"n must be positive\")\n     cents = to_cents(total)\n     share = cents // n\n-    return [format_cents(share) for _ in range(n)]\n+    remainder = cents % n\n+    parts = []\n+    for i in range(n):\n+        if i < remainder:\n+            parts.append(format_cents(share + 1))\n+        else:\n+            parts.append(format_cents(share))\n+    return parts\n",
+  "attempt_log": [
+    {
+      "attempt": 1,
+      "finished": true,
+      "changed_code": true,
+      "visible_tests_pass": true,
+      "reviewer_approved": null,
+      "error": "",
+      "accepted": true,
+      "summary": "The bug had two root causes:\n\n1. **Floating-point precision in `to_cents`**: Using `float(amount) * 100` caused precision errors (e.g., `float(\"0.29\") * 100 = 28.999...` which truncates to 28). Fixed by parsing the decimal string directly without floating-point arithmetic.\n\n2. **Missing remainder distribution in `split_bill`**: The original code gave everyone the same share (`cents // n`), losing the remainder cents. Fixed by distributing the remainder (`cents % n`) as +1 cent to the first `remainder` parts, ensuring the parts sum exactly to the total and larger parts come first. This works correctly for both positive and negative amounts due to Python's floor division semantics."
+    }
+  ],
+  "outcome": "partial_fix",
+  "trajectory": [
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 1,
+      "thought": "",
+      "tool": "list_files",
+      "args": {
+        "path": "."
+      },
+      "output": "billing/__init__.py  (4 lines)\nbilling/money.py  (13 lines)\nbilling/split.py  (10 lines)\ntests/__init__.py  (0 lines)\ntests/test_basic.py  (16 lines)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "billing/split.py"
+      },
+      "output": "billing/split.py (lines 1-10 of 10)\n   1 | from .money import format_cents, to_cents\n   2 | \n   3 | \n   4 | def split_bill(total: str, n: int) -> list[str]:\n   5 |     \"\"\"Split ``total`` into ``n`` parts.\"\"\"\n   6 |     if n <= 0:\n   7 |         raise ValueError(\"n must be positive\")\n   8 |     cents = to_cents(total)\n   9 |     share = cents // n\n  10 |     return [format_cents(share) for _ in range(n)]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 3,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "billing/money.py"
+      },
+      "output": "billing/money.py (lines 1-13 of 13)\n   1 | \"\"\"Money helpers. All arithmetic is done in integer cents.\"\"\"\n   2 | \n   3 | \n   4 | def to_cents(amount: str) -> int:\n   5 |     \"\"\"Convert a decimal string like \"19.99\" into integer cents.\"\"\"\n   6 |     return int(float(amount) * 100)\n   7 | \n   8 | \n   9 | def format_cents(cents: int) -> str:\n  10 |     \"\"\"Format integer cents as a string with two decimals.\"\"\"\n  11 |     sign = \"-\" if cents < 0 else \"\"\n  12 |     cents = abs(cents)\n  13 |     return f\"{sign}{cents // 100}.{cents % 100:02d}\""
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 4,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "tests/test_basic.py"
+      },
+      "output": "tests/test_basic.py (lines 1-16 of 16)\n   1 | import unittest\n   2 | \n   3 | from billing import format_cents, split_bill\n   4 | \n   5 | \n   6 | class TestBasic(unittest.TestCase):\n   7 |     def test_even_split(self):\n   8 |         self.assertEqual(split_bill(\"10.00\", 2), [\"5.00\", \"5.00\"])\n   9 | \n  10 |     def test_format(self):\n  11 |         self.assertEqual(format_cents(1999), \"19.99\")\n  12 |         self.assertEqual(format_cents(5), \"0.05\")\n  13 | \n  14 |     def test_invalid_n(self):\n  15 |         with self.assertRaises(ValueError):\n  16 |             split_bill(\"10.00\", 0)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 5,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "from billing.split import split_bill\nfrom billing.money import to_cents, format_cents\n\n# Test the examples from the issue\nprint(\"split_bill('100.00', 3):\", split_bill(\"100.00\", 3))\nprint(\"split_bill('0.29', 1):\", split_bill(\"0.29\", 1))\n\n# Check to_cents\nprint(\"to_cents('0.29'):\", to_cents(\"0.29\"))\nprint(\"to_cents('100.00'):\", to_cents(\"100.00\"))\n\n# Check sum\nparts = split_bill(\"100.00\", 3)\nprint(\"Sum of parts:\", sum(to_cents(p) for p in parts))"
+      },
+      "output": "exit code 0\nsplit_bill('100.00', 3): ['33.33', '33.33', '33.33']\nsplit_bill('0.29', 1): ['0.28']\nto_cents('0.29'): 28\nto_cents('100.00'): 10000\nSum of parts: 9999"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 6,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "# Check the floating point issue\nprint(float(\"0.29\") * 100)\nprint(float(\"100.00\") * 100)\nprint(float(\"19.99\") * 100)\nprint(float(\"0.1\") * 100)\nprint(float(\"5\") * 100)\n\n# Better approach: parse the string directly\ndef to_cents_fixed(amount: str) -> int:\n    \"\"\"Convert a decimal string like \"19.99\" into integer cents.\"\"\"\n    if amount.startswith('-'):\n        sign = -1\n        amount = amount[1:]\n    else:\n        sign = 1\n    \n    if '.' in amount:\n        dollars, cents = amount.split('.')\n        # Pad cents to 2 digits\n        cents = (cents + '00')[:2]\n    else:\n        dollars = amount\n        cents = '00'\n    \n    return sign * (int(dollars) * 100 + int(cents))\n\nprint(\"\\nFixed to_cents:\")\nprint(to_cents_fixed(\"0.29\"))\nprint(to_cents_fixed(\"100.00\"))\nprint(to_cents_fixed(\"19.99\"))\nprint(to_cents_fixed(\"0.1\"))\nprint(to_cents_fixed(\"5\"))\nprint(to_cents_fixed(\"-10.50\"))\nprint(to_cents_fixed(\"-0.29\"))"
+      },
+      "output": "exit code 0\n28.999999999999996\n10000.0\n1998.9999999999998\n10.0\n500.0\n\nFixed to_cents:\n29\n10000\n1999\n10\n500\n-1050\n-29"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 7,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "# Test the split logic with remainder\ncents = 10000\nn = 3\nshare = cents // n\nremainder = cents % n\nprint(f\"share: {share}, remainder: {remainder}\")\n\n# The first 'remainder' parts should get share + 1\nparts = []\nfor i in range(n):\n    if i < remainder:\n        parts.append(share + 1)\n    else:\n        parts.append(share)\nprint(parts)\nprint(sum(parts))\n\n# Test with negative\ncents = -10000\nn = 3\nshare = cents // n  # Python floor division: -10000 // 3 = -3334\nremainder = cents % n  # -10000 % 3 = 2\nprint(f\"\\nNegative: share: {share}, remainder: {remainder}\")\n\n# For negative, we want the larger (less negative) parts first\n# -10000 = -3334 * 3 + 2\n# So we have 2 parts of -3333 and 1 part of -3334\n# The larger parts (-3333) should come first\nparts = []\nfor i in range(n):\n    if i < remainder:\n        parts.append(share + 1)\n    else:\n        parts.append(share)\nprint(parts)\nprint(sum(parts))"
+      },
+      "output": "exit code 0\nshare: 3333, remainder: 1\n[3334, 3333, 3333]\n10000\n\nNegative: share: -3334, remainder: 2\n[-3333, -3333, -3334]\n-10000"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 8,
+      "thought": "",
+      "tool": "replace_in_file",
+      "args": {
+        "path": "billing/money.py",
+        "old": "def to_cents(amount: str) -> int:\n    \"\"\"Convert a decimal string like \"19.99\" into integer cents.\"\"\"\n    return int(float(amount) * 100)",
+        "new": "def to_cents(amount: str) -> int:\n    \"\"\"Convert a decimal string like \"19.99\" into integer cents.\"\"\"\n    if amount.startswith('-'):\n        sign = -1\n        amount = amount[1:]\n    else:\n        sign = 1\n    \n    if '.' in amount:\n        dollars, cents = amount.split('.')\n        # Pad cents to 2 digits\n        cents = (cents + '00')[:2]\n    else:\n        dollars = amount\n        cents = '00'\n    \n    return sign * (int(dollars) * 100 + int(cents))"
+      },
+      "output": "Edited billing/money.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 9,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "billing/split.py"
+      },
+      "output": "billing/split.py (lines 1-10 of 10)\n   1 | from .money import format_cents, to_cents\n   2 | \n   3 | \n   4 | def split_bill(total: str, n: int) -> list[str]:\n   5 |     \"\"\"Split ``total`` into ``n`` parts.\"\"\"\n   6 |     if n <= 0:\n   7 |         raise ValueError(\"n must be positive\")\n   8 |     cents = to_cents(total)\n   9 |     share = cents // n\n  10 |     return [format_cents(share) for _ in range(n)]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 10,
+      "thought": "",
+      "tool": "replace_in_file",
+      "args": {
+        "path": "billing/split.py",
+        "old": "def split_bill(total: str, n: int) -> list[str]:\n    \"\"\"Split ``total`` into ``n`` parts.\"\"\"\n    if n <= 0:\n        raise ValueError(\"n must be positive\")\n    cents = to_cents(total)\n    share = cents // n\n    return [format_cents(share) for _ in range(n)]",
+        "new": "def split_bill(total: str, n: int) -> list[str]:\n    \"\"\"Split ``total`` into ``n`` parts.\"\"\"\n    if n <= 0:\n        raise ValueError(\"n must be positive\")\n    cents = to_cents(total)\n    share = cents // n\n    remainder = cents % n\n    parts = []\n    for i in range(n):\n        if i < remainder:\n            parts.append(format_cents(share + 1))\n        else:\n            parts.append(format_cents(share))\n    return parts"
+      },
+      "output": "Edited billing/split.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 11,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "from billing.split import split_bill\nfrom billing.money import to_cents, format_cents\n\n# Test the examples from the issue\nprint(\"split_bill('100.00', 3):\", split_bill(\"100.00\", 3))\nprint(\"split_bill('0.29', 1):\", split_bill(\"0.29\", 1))\n\n# Check sum\nparts = split_bill(\"100.00\", 3)\nprint(\"Sum of parts:\", sum(to_cents(p) for p in parts))\n\n# More tests\nprint(\"\\nMore tests:\")\nprint(\"split_bill('10.00', 2):\", split_bill(\"10.00\", 2))\nprint(\"split_bill('19.99', 3):\", split_bill(\"19.99\", 3))\nprint(\"split_bill('0.1', 3):\", split_bill(\"0.1\", 3))\nprint(\"split_bill('5', 2):\", split_bill(\"5\", 2))\nprint(\"split_bill('-10.00', 3):\", split_bill(\"-10.00\", 3))\nprint(\"split_bill('-0.29', 1):\", split_bill(\"-0.29\", 1))\n\n# Check sums\nfor total, n in [(\"100.00\", 3), (\"0.29\", 1), (\"19.99\", 3), (\"0.1\", 3), (\"5\", 2), (\"-10.00\", 3), (\"-0.29\", 1)]:\n    parts = split_bill(total, n)\n    total_cents = to_cents(total)\n    sum_cents = sum(to_cents(p) for p in parts)\n    print(f\"split_bill('{total}', {n}): {parts}, sum={sum_cents}, expected={total_cents}, match={sum_cents == total_cents}\")"
+      },
+      "output": "exit code 0\nsplit_bill('100.00', 3): ['33.34', '33.33', '33.33']\nsplit_bill('0.29', 1): ['0.29']\nSum of parts: 10000\n\nMore tests:\nsplit_bill('10.00', 2): ['5.00', '5.00']\nsplit_bill('19.99', 3): ['6.67', '6.66', '6.66']\nsplit_bill('0.1', 3): ['0.04', '0.03', '0.03']\nsplit_bill('5', 2): ['2.50', '2.50']\nsplit_bill('-10.00', 3): ['-3.33', '-3.33', '-3.34']\nsplit_bill('-0.29', 1): ['-0.29']\nsplit_bill('100.00', 3): ['33.34', '33.33', '33.33'], sum=10000, expected=10000, match=True\nsplit_bill('0.29', 1): ['0.29'], sum=29, expected=29, match=True\nsplit_bill('19.99', 3): ['6.67', '6.66', '6.66'], sum=1999, expected=1999, match=True\nsplit_bill('0.1', 3): ['0.04', '0.03', '0.03'], sum=10, expected=10, match=True\nsplit_bill('5', 2): ['2.50', '2.50'], sum=500, expected=500, match=True\nsplit_bill('-10.00', 3): ['-3.33', '-3.33', '-3.34'], sum=-1000, expected=-1000, match=True\nsplit_bill('-0.29', 1): ['-0.29'], sum=-29, expected=-29, match=True"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 12,
+      "thought": "",
+      "tool": "run_tests",
+      "args": {},
+      "output": "ALL TESTS PASSED\n...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 13,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "from billing.split import split_bill\nfrom billing.money import to_cents\n\n# Edge cases\nprint(\"Edge cases:\")\nprint(\"split_bill('0.00', 3):\", split_bill(\"0.00\", 3))\nprint(\"split_bill('0.01', 3):\", split_bill(\"0.01\", 3))\nprint(\"split_bill('0.02', 3):\", split_bill(\"0.02\", 3))\nprint(\"split_bill('0.03', 3):\", split_bill(\"0.03\", 3))\nprint(\"split_bill('1.00', 1):\", split_bill(\"1.00\", 1))\nprint(\"split_bill('1.00', 100):\", split_bill(\"1.00\", 100))\n\n# Check sums\nfor total, n in [(\"0.00\", 3), (\"0.01\", 3), (\"0.02\", 3), (\"0.03\", 3), (\"1.00\", 1), (\"1.00\", 100)]:\n    parts = split_bill(total, n)\n    total_cents = to_cents(total)\n    sum_cents = sum(to_cents(p) for p in parts)\n    print(f\"split_bill('{total}', {n}): sum={sum_cents}, expected={total_cents}, match={sum_cents == total_cents}\")\n\n# Test ValueError for n <= 0\ntry:\n    split_bill(\"10.00\", 0)\n    print(\"ERROR: Should have raised ValueError for n=0\")\nexcept ValueError as e:\n    print(f\"Correctly raised ValueError for n=0: {e}\")\n\ntry:\n    split_bill(\"10.00\", -1)\n    print(\"ERROR: Should have raised ValueError for n=-1\")\nexcept ValueError as e:\n    print(f\"Correctly raised ValueError for n=-1: {e}\")"
+      },
+      "output": "exit code 0\nEdge cases:\nsplit_bill('0.00', 3): ['0.00', '0.00', '0.00']\nsplit_bill('0.01', 3): ['0.01', '0.00', '0.00']\nsplit_bill('0.02', 3): ['0.01', '0.01', '0.00']\nsplit_bill('0.03', 3): ['0.01', '0.01', '0.01']\nsplit_bill('1.00', 1): ['1.00']\nsplit_bill('1.00', 100): ['0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01', '0.01']\nsplit_bill('0.00', 3): sum=0, expected=0, match=True\nsplit_bill('0.01', 3): sum=1, expected=1, match=True\nsplit_bill('0.02', 3): sum=2, expected=2, match=True\nsplit_bill('0.03', 3): sum=3, expected=3, match=True\nsplit_bill('1.00', 1): sum=100, expected=100, match=True\nsplit_bill('1.00', 100): sum=100, expected=100, match=True\nCorrectly raised ValueError for n=0: n must be positive\nCorrectly raised ValueError for n=-1: n must be positive"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 14,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "billing/money.py"
+      },
+      "output": "billing/money.py (lines 1-27 of 27)\n   1 | \"\"\"Money helpers. All arithmetic is done in integer cents.\"\"\"\n   2 | \n   3 | \n   4 | def to_cents(amount: str) -> int:\n   5 |     \"\"\"Convert a decimal string like \"19.99\" into integer cents.\"\"\"\n   6 |     if amount.startswith('-'):\n   7 |         sign = -1\n   8 |         amount = amount[1:]\n   9 |     else:\n  10 |         sign = 1\n  11 |     \n  12 |     if '.' in amount:\n  13 |         dollars, cents = amount.split('.')\n  14 |         # Pad cents to 2 digits\n  15 |         cents = (cents + '00')[:2]\n  16 |     else:\n  17 |         dollars = amount\n  18 |         cents = '00'\n  19 |     \n  20 |     return sign * (int(dollars) * 100 + int(cents))\n  21 | \n  22 | \n  23 | def format_cents(cents: int) -> str:\n  24 |     \"\"\"Format integer cents as a string with two decimals.\"\"\"\n  25 |     sign = \"-\" if cents < 0 else \"\"\n  26 |     cents = abs(cents)\n  27 |     return f\"{sign}{cents // 100}.{cents % 100:02d}\""
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 15,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "from billing.money import format_cents\n\n# Test format_cents\nprint(\"format_cents(1999):\", format_cents(1999))\nprint(\"format_cents(-1999):\", format_cents(-1999))\nprint(\"format_cents(0):\", format_cents(0))\nprint(\"format_cents(1):\", format_cents(1))\nprint(\"format_cents(-1):\", format_cents(-1))\nprint(\"format_cents(100):\", format_cents(100))\nprint(\"format_cents(-100):\", format_cents(-100))\nprint(\"format_cents(3333):\", format_cents(3333))\nprint(\"format_cents(-3333):\", format_cents(-3333))\nprint(\"format_cents(3334):\", format_cents(3334))\nprint(\"format_cents(-3334):\", format_cents(-3334))"
+      },
+      "output": "exit code 0\nformat_cents(1999): 19.99\nformat_cents(-1999): -19.99\nformat_cents(0): 0.00\nformat_cents(1): 0.01\nformat_cents(-1): -0.01\nformat_cents(100): 1.00\nformat_cents(-100): -1.00\nformat_cents(3333): 33.33\nformat_cents(-3333): -33.33\nformat_cents(3334): 33.34\nformat_cents(-3334): -33.34"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 16,
+      "thought": "",
+      "tool": "run_tests",
+      "args": {},
+      "output": "ALL TESTS PASSED\n...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 17,
+      "thought": "",
+      "tool": "finish",
+      "args": {
+        "summary": "The bug had two root causes:\n\n1. **Floating-point precision in `to_cents`**: Using `float(amount) * 100` caused precision errors (e.g., `float(\"0.29\") * 100 = 28.999...` which truncates to 28). Fixed by parsing the decimal string directly without floating-point arithmetic.\n\n2. **Missing remainder distribution in `split_bill`**: The original code gave everyone the same share (`cents // n`), losing the remainder cents. Fixed by distributing the remainder (`cents % n`) as +1 cent to the first `remainder` parts, ensuring the parts sum exactly to the total and larger parts come first. This works correctly for both positive and negative amounts due to Python's floor division semantics."
+      },
+      "output": "Done."
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"id": "config_layers", "title": "Layered config leaks between environments", "difficulty": "hard", "skills": ["aliasing / mutation", "recursion", "parsing", "bugs across files"]}

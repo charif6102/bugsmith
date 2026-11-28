@@ -1,0 +1,53 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t .
+      - name: Validate benchmark
+        run: python -m bugsmith validate
+      - name: Offline end-to-end run
+        run: python -m bugsmith bench --models mock/oracle,mock/noop --out results/ci --quiet
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Gateway tests
+        run: node --test gateway/test/*.test.mjs
+      - name: Type-check and build the website
+        working-directory: web2
+        run: |
+          npm ci
+          npm run typecheck
+          npx vite build
+          node ../gateway/server.mjs build-static dist/data
+
+  analytics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Spring Boot tests (accounts, security, analytics)
+        working-directory: analytics
+        run: mvn -B test

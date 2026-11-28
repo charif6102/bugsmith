@@ -1,0 +1,40 @@
+export type Outcome = "resolved" | "partial_fix" | "wrong_fix" | "broke_existing_tests" | "no_change" | "api_error";
+
+export interface Run {
+  config: string; model: string; strategy: string; task: string; difficulty: string;
+  resolved: boolean; outcome: Outcome; hiddenPassed: number; hiddenTotal: number; visiblePassed: boolean;
+  selfAccepted: boolean; steps: number; seconds: number; tokens: number; cost: number; summary: string;
+}
+
+export interface Summary {
+  config: string; model: string; strategy: string; resolved: number; total: number; rate: number;
+  hiddenRate: number; selfCheckPrecision: number | null; avgSteps: number; avgSeconds: number; tokens: number;
+  cost: number; byDifficulty: Record<string, { resolved: number; total: number }>; outcomes: Record<string, number>;
+}
+
+export interface Task { id: string; title: string; difficulty: string; skills: string[]; hiddenTests: number; issue: string; }
+
+export interface Overview {
+  generated: string | null; summary: Summary[]; runs: Run[]; tasks: Task[];
+  difficulty: { task: string; difficulty: string; solveRate: number; hiddenRate: number; solvedBy: string[] }[];
+}
+
+export interface Step { attempt: number; role: string; step: number; tool: string | null; thought: string; args: string; output: string; }
+
+export interface RunDetail {
+  run: Run & { patch: string; hiddenOutput: string; attempts: any[] };
+  steps: Step[];
+}
+
+export interface CompareResult {
+  a: string; b: string; engine: string;
+  rows: { task: string; a: Run | null; b: Run | null; winner: "a" | "b" | "tie" }[];
+  wins: { a: number; b: number; tie: number };
+}
+
+export interface LiveEvent {
+  i: number; type: string; job?: string; role?: string; tool?: string; args?: any; output?: string; thought?: string;
+  step?: number; verdict?: string; feedback?: string; text?: string; error?: string; row?: any; attempt?: number;
+}
+
+export interface User { id: number; name: string; email: string; createdAt: string }

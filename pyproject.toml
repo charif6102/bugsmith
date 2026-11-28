@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bugsmith"
+version = "0.2.0"
+description = "Autonomous bug-fixing AI agents (solo, team, reflexion) with a hidden-test benchmark and live dashboard"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+keywords = ["llm", "agents", "ai", "benchmark", "openrouter", "swe-bench", "multi-agent"]
+
+[project.scripts]
+bugsmith = "bugsmith.cli:main"
+
+[tool.setuptools]
+packages = ["bugsmith"]

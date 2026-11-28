@@ -1,0 +1,1 @@
+{"id": "json_pointer", "title": "JSON Pointer breaks on escapes and mutates documents", "difficulty": "hard", "skills": ["RFC compliance", "escaping order", "immutability"]}

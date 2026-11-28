@@ -1,0 +1,237 @@
+{
+  "config": "nim:mistralai/mistral-large-4-1t-a52b",
+  "model": "nim:mistralai/mistral-large-4-1t-a52b",
+  "strategy": "solo",
+  "attempts": 1,
+  "task": "eventbus_once",
+  "difficulty": "medium",
+  "resolved": true,
+  "visible_passed": true,
+  "hidden_passed": true,
+  "hidden_tests_passed": 6,
+  "hidden_tests_total": 6,
+  "hidden_output": "......\n----------------------------------------------------------------------\nRan 6 tests in 0.001s\n\nOK",
+  "finished": true,
+  "self_accepted": true,
+  "attempts_used": 1,
+  "chosen_attempt": 1,
+  "steps": 15,
+  "seconds": 1292.3,
+  "prompt_tokens": 57125,
+  "completion_tokens": 9881,
+  "cost": 0.0,
+  "files_changed": [
+    "eventbus/bus.py"
+  ],
+  "summary": "Fixed EventBus.emit iterating the live handler list, which caused handlers after a once()/self-unsubscribing handler to be skipped, and made unsubscribe a safe no-op for unknown handlers. emit now snapshots the handler list at emit start and skips handlers no longer subscribed (identity check), so all handlers present at emit start run exactly once in order, handlers added mid-emit wait for the next emit, and handlers removed mid-emit are skipped; unsubscribe removes the first identity-matching handler without raising. All issue scenarios verified and the repo test suite passes.",
+  "error": "",
+  "patch": "--- a/eventbus/bus.py\n+++ b/eventbus/bus.py\n@@ -10,7 +10,13 @@\n         return lambda: self.unsubscribe(event, handler)\n \n     def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n-        self._handlers.get(event, []).remove(handler)\n+        handlers = self._handlers.get(event)\n+        if handlers is None:\n+            return\n+        for index, existing in enumerate(handlers):\n+            if existing is handler:\n+                del handlers[index]\n+                return\n \n     def once(self, event: str, handler: Callable[..., Any]) -> Callable[[], None]:\n         def wrapper(*args, **kwargs):\n@@ -20,6 +26,13 @@\n \n     def emit(self, event: str, *args, **kwargs) -> list[Any]:\n         results = []\n-        for handler in self._handlers.get(event, []):\n+        # Snapshot the handlers subscribed when the emit starts: handlers added\n+        # during the emit must only run from the next emit on, while handlers\n+        # removed during the emit must not run at all.\n+        current = self._handlers.get(event, [])\n+        for handler in list(current):\n+            # Skip handlers that an earlier handler unsubscribed during this emit.\n+            if not any(h is handler for h in self._handlers.get(event, [])):\n+                continue\n             results.append(handler(*args, **kwargs))\n         return results\n",
+  "attempt_log": [
+    {
+      "attempt": 1,
+      "finished": true,
+      "changed_code": true,
+      "visible_tests_pass": true,
+      "reviewer_approved": null,
+      "error": "",
+      "accepted": true,
+      "summary": "Fixed EventBus.emit iterating the live handler list, which caused handlers after a once()/self-unsubscribing handler to be skipped, and made unsubscribe a safe no-op for unknown handlers. emit now snapshots the handler list at emit start and skips handlers no longer subscribed (identity check), so all handlers present at emit start run exactly once in order, handlers added mid-emit wait for the next emit, and handlers removed mid-emit are skipped; unsubscribe removes the first identity-matching handler without raising. All issue scenarios verified and the repo test suite passes."
+    }
+  ],
+  "outcome": "resolved",
+  "trajectory": [
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 1,
+      "thought": "",
+      "tool": "list_files",
+      "args": {
+        "path": "."
+      },
+      "output": "eventbus/__init__.py  (3 lines)\neventbus/bus.py  (25 lines)\ntests/__init__.py  (0 lines)\ntests/test_basic.py  (20 lines)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "eventbus/bus.py"
+      },
+      "output": "eventbus/bus.py (lines 1-25 of 25)\n   1 | from typing import Any, Callable\n   2 | \n   3 | \n   4 | class EventBus:\n   5 |     def __init__(self) -> None:\n   6 |         self._handlers: dict[str, list[Callable[..., Any]]] = {}\n   7 | \n   8 |     def subscribe(self, event: str, handler: Callable[..., Any]) -> Callable[[], None]:\n   9 |         self._handlers.setdefault(event, []).append(handler)\n  10 |         return lambda: self.unsubscribe(event, handler)\n  11 | \n  12 |     def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n  13 |         self._handlers.get(event, []).remove(handler)\n  14 | \n  15 |     def once(self, event: str, handler: Callable[..., Any]) -> Callable[[], None]:\n  16 |         def wrapper(*args, **kwargs):\n  17 |             self.unsubscribe(event, wrapper)\n  18 |             return handler(*args, **kwargs)\n  19 |         return self.subscribe(event, wrapper)\n  20 | \n  21 |     def emit(self, event: str, *args, **kwargs) -> list[Any]:\n  22 |         results = []\n  23 |         for handler in self._handlers.get(event, []):\n  24 |             results.append(handler(*args, **kwargs))\n  25 |         return results"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "tests/test_basic.py"
+      },
+      "output": "tests/test_basic.py (lines 1-20 of 20)\n   1 | import unittest\n   2 | \n   3 | from eventbus import EventBus\n   4 | \n   5 | \n   6 | class TestBasic(unittest.TestCase):\n   7 |     def test_emit_results(self):\n   8 |         bus = EventBus()\n   9 |         bus.subscribe(\"x\", lambda v: v * 2)\n  10 |         bus.subscribe(\"x\", lambda v: v + 1)\n  11 |         self.assertEqual(bus.emit(\"x\", 10), [20, 11])\n  12 | \n  13 |     def test_unsubscribe(self):\n  14 |         bus = EventBus()\n  15 |         off = bus.subscribe(\"x\", lambda: 1)\n  16 |         off()\n  17 |         self.assertEqual(bus.emit(\"x\"), [])\n  18 | \n  19 |     def test_no_handlers(self):\n  20 |         self.assertEqual(EventBus().emit(\"nothing\"), [])"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "eventbus/__init__.py"
+      },
+      "output": "eventbus/__init__.py (lines 1-3 of 3)\n   1 | from .bus import EventBus\n   2 | \n   3 | __all__ = [\"EventBus\"]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 3,
+      "thought": "The bug is clear: `emit` iterates the live list, so a `remove()` during iteration shifts elements and skips the next handler. Also `unsubscribe` raises `ValueError` for unknown handlers. Let me reproduce first.",
+      "tool": "run_python",
+      "args": {
+        "code": "from eventbus import EventBus\n\nbus = EventBus()\ncalls = []\nbus.once(\"save\", lambda: calls.append(\"A\"))\nbus.subscribe(\"save\", lambda: calls.append(\"B\"))\nbus.emit(\"save\")\nprint(\"once+sub:\", calls)\n\nbus2 = EventBus()\ncalls2 = []\nh1 = lambda: (calls2.append(\"h1\"), off2())\noff2 = bus2.subscribe(\"e\", h1)\nbus2.subscribe(\"e\", lambda: calls2.append(\"h2\"))\nbus2.emit(\"e\")\nprint(\"self-unsub:\", calls2)\n\nbus3 = EventBus()\ntry:\n    bus3.unsubscribe(\"nope\", lambda: None)\n    print(\"unsub unknown: ok\")\nexcept Exception as e:\n    print(\"unsub unknown raised:\", type(e).__name__)\n\nbus4 = EventBus()\ncalls4 = []\nadded = []\ndef adder():\n    calls4.append(\"adder\")\n    bus4.subscribe(\"e\", lambda: calls4.append(\"late\"))\nbus4.subscribe(\"e\", adder)\nbus4.emit(\"e\")\nprint(\"added during emit (should be ['adder']):\", calls4)\nbus4.emit(\"e\")\nprint(\"second emit:\", calls4)\n\nbus5 = EventBus()\ncalls5 = []\ndef remover():\n    calls5.append(\"remover\")\n    bus5.unsubscribe(\"e\", victim)\nvictim = lambda: calls5.append(\"victim\")\nbus5.subscribe(\"e\", remover)\nbus5.subscribe(\"e\", victim)\nbus5.emit(\"e\")\nprint(\"removed during emit (should be ['remover']):\", calls5)\n"
+      },
+      "output": "exit code 0\nonce+sub: ['A']\nself-unsub: ['h1']\nunsub unknown raised: ValueError\nadded during emit (should be ['adder']): ['adder', 'late']\nsecond emit: ['adder', 'late', 'adder', 'late', 'late']\nremoved during emit (should be ['remover']): ['remover']"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 4,
+      "thought": "All symptoms confirmed. Root cause: `emit` iterates the live list, so `list.remove()` during iteration shifts elements and skips the next handler; and `unsubscribe` uses `list.remove` which raises `ValueError` for absent handlers. Fix: iterate over a snapshot taken at emit start, and skip handlers that are no longer subscribed at call time.",
+      "tool": "replace_in_file",
+      "args": {
+        "path": "eventbus/bus.py",
+        "old": "    def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n        self._handlers.get(event, []).remove(handler)",
+        "new": "    def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n        handlers = self._handlers.get(event)\n        if handlers is not None and handler in handlers:\n            handlers.remove(handler)"
+      },
+      "output": "Edited eventbus/bus.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 5,
+      "thought": "",
+      "tool": "replace_in_file",
+      "args": {
+        "new": "    def emit(self, event: str, *args, **kwargs) -> list[Any]:\n        results = []\n        # Snapshot the handlers subscribed when the emit starts: handlers added\n        # during the emit must only run from the next emit on, while handlers\n        # removed during the emit must not run at all.\n        for handler in list(self._handlers.get(event, [])):\n            if handler not in self._handlers.get(event, []):\n                continue\n            results.append(handler(*args, **kwargs))\n        return results",
+        "old": "    def emit(self, event: str, *args, **kwargs) -> list[Any]:\n        results = []\n        for handler in self._handlers.get(event, []):\n            results.append(handler(*args, **kwargs))\n        return results",
+        "path": "eventbus/bus.py"
+      },
+      "output": "Edited eventbus/bus.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 6,
+      "thought": "Let me make the membership check identity-based (safer for callable objects with custom `__eq__`):",
+      "tool": "replace_in_file",
+      "args": {
+        "new": "        current = self._handlers.get(event, [])\n        for handler in list(current):\n            # Skip handlers that an earlier handler unsubscribed during this emit.\n            if not any(h is handler for h in self._handlers.get(event, [])):\n                continue\n            results.append(handler(*args, **kwargs))\n        return results",
+        "old": "        for handler in list(self._handlers.get(event, [])):\n            if handler not in self._handlers.get(event, []):\n                continue\n            results.append(handler(*args, **kwargs))\n        return results",
+        "path": "eventbus/bus.py"
+      },
+      "output": "Edited eventbus/bus.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 7,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "eventbus/bus.py"
+      },
+      "output": "eventbus/bus.py (lines 1-34 of 34)\n   1 | from typing import Any, Callable\n   2 | \n   3 | \n   4 | class EventBus:\n   5 |     def __init__(self) -> None:\n   6 |         self._handlers: dict[str, list[Callable[..., Any]]] = {}\n   7 | \n   8 |     def subscribe(self, event: str, handler: Callable[..., Any]) -> Callable[[], None]:\n   9 |         self._handlers.setdefault(event, []).append(handler)\n  10 |         return lambda: self.unsubscribe(event, handler)\n  11 | \n  12 |     def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n  13 |         handlers = self._handlers.get(event)\n  14 |         if handlers is not None and handler in handlers:\n  15 |             handlers.remove(handler)\n  16 | \n  17 |     def once(self, event: str, handler: Callable[..., Any]) -> Callable[[], None]:\n  18 |         def wrapper(*args, **kwargs):\n  19 |             self.unsubscribe(event, wrapper)\n  20 |             return handler(*args, **kwargs)\n  21 |         return self.subscribe(event, wrapper)\n  22 | \n  23 |     def emit(self, event: str, *args, **kwargs) -> list[Any]:\n  24 |         results = []\n  25 |         # Snapshot the handlers subscribed when the emit starts: handlers added\n  26 |         # during the emit must only run from the next emit on, while handlers\n  27 |         # removed during the emit must not run at all.\n  28 |         current = self._handlers.get(event, [])\n  29 |         for handler in list(current):\n  30 |             # Skip handlers that an earlier handler unsubscribed during this emit.\n  31 |             if not any(h is handler for h in self._handlers.get(event, [])):\n  32 |                 continue\n  33 |             results.append(handler(*args, **kwargs))\n  34 |         return results"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 8,
+      "thought": "",
+      "tool": "replace_in_file",
+      "args": {
+        "new": "    def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n        handlers = self._handlers.get(event)\n        if handlers is None:\n            return\n        for index, existing in enumerate(handlers):\n            if existing is handler:\n                del handlers[index]\n                return",
+        "old": "    def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n        handlers = self._handlers.get(event)\n        if handlers is not None and handler in handlers:\n            handlers.remove(handler)",
+        "path": "eventbus/bus.py"
+      },
+      "output": "Edited eventbus/bus.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 9,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "from eventbus import EventBus\n\n# 1. issue example\nbus = EventBus()\ncalls = []\nbus.once(\"save\", lambda: calls.append(\"A\"))\nbus.subscribe(\"save\", lambda: calls.append(\"B\"))\nbus.emit(\"save\")\nassert calls == [\"A\", \"B\"], calls\nprint(\"1 ok:\", calls)\n\n# 2. self-unsubscribe during emit\nbus2 = EventBus(); calls2 = []\ndef h1():\n    calls2.append(\"h1\"); off2()\noff2 = bus2.subscribe(\"e\", h1)\nbus2.subscribe(\"e\", lambda: calls2.append(\"h2\"))\nbus2.emit(\"e\")\nassert calls2 == [\"h1\", \"h2\"], calls2\nprint(\"2 ok:\", calls2)\n\n# 3. unsubscribe unknown / twice -> no-op\nbus3 = EventBus()\nbus3.unsubscribe(\"nope\", lambda: None)\nf = lambda: None\nbus3.subscribe(\"e\", f)\nbus3.unsubscribe(\"e\", f)\nbus3.unsubscribe(\"e\", f)\nbus3.unsubscribe(\"e\", lambda: None)\nprint(\"3 ok: no exception\")\n\n# 4. handler added during emit only runs next emit\nbus4 = EventBus(); calls4 = []\ndef adder():\n    calls4.append(\"adder\")\n    bus4.subscribe(\"e\", lambda: calls4.append(\"late\"))\nbus4.subscribe(\"e\", adder)\nbus4.emit(\"e\")\nassert calls4 == [\"adder\"], calls4\nbus4.emit(\"e\")\nassert calls4 == [\"adder\", \"adder\", \"late\"], calls4\nprint(\"4 ok:\", calls4)\n\n# 5. handler removed during emit by earlier handler is not called\nbus5 = EventBus(); calls5 = []\nvictim = lambda: calls5.append(\"victim\")\ndef remover():\n    calls5.append(\"remover\")\n    bus5.unsubscribe(\"e\", victim)\nbus5.subscribe(\"e\", remover)\nbus5.subscribe(\"e\", victim)\nbus5.emit(\"e\")\nassert calls5 == [\"remover\"], calls5\nprint(\"5 ok:\", calls5)\n\n# 6. once runs exactly once\nbus6 = EventBus(); n = []\nbus6.once(\"o\", lambda: n.append(1))\nbus6.emit(\"o\"); bus6.emit(\"o\"); bus6.emit(\"o\")\nassert n == [1], n\nprint(\"6 ok:\", n)\n\n# 7. subscription order + results + args\nbus7 = EventBus()\norder = []\nbus7.subscribe(\"x\", lambda v: (order.append(\"a\"), v * 2)[1])\nbus7.subscribe(\"x\", lambda v: (order.append(\"b\"), v + 1)[1])\nres = bus7.emit(\"x\", 10)\nassert res == [20, 11] and order == [\"a\", \"b\"], (res, order)\nprint(\"7 ok:\", res, order)\n\n# 8. once removed by earlier handler before it runs -> not called\nbus8 = EventBus(); c8 = []\nw = bus8.once(\"e\", lambda: c8.append(\"once\"))\nbus8.subscribe(\"e\", lambda: (c8.append(\"first\"), bus8.unsubscribe(\"e\", w)))\nbus8.emit(\"e\")\nassert c8 == [\"first\"], c8\nprint(\"8 ok:\", c8)\n\n# 9. empty event / no handlers\nbus9 = EventBus()\nassert bus9.emit(\"nothing\") == []\nprint(\"9 ok\")\n\n# 10. unsubscribe via returned callable during emit\nbus10 = EventBus(); c10 = []\ndef h():\n    c10.append(\"h\"); off()\noff = bus10.subscribe(\"e\", h)\nbus10.subscribe(\"e\", lambda: c10.append(\"tail\"))\nbus10.emit(\"e\")\nassert c10 == [\"h\", \"tail\"], c10\nprint(\"10 ok:\", c10)\n\nprint(\"ALL PASS\")\n"
+      },
+      "output": "exit code 1\n1 ok: ['A', 'B']\n2 ok: ['h1', 'h2']\n3 ok: no exception\n4 ok: ['adder', 'adder', 'late']\n5 ok: ['remover']\n6 ok: [1]\n7 ok: [20, 11] ['a', 'b']\nTraceback (most recent call last):\n  File \"<string>\", line 77, in <module>\nAssertionError: ['once', 'first']"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 10,
+      "thought": "Case 8's expectation in my script was wrong (the `once` handler was subscribed *first*, so it correctly runs first). Let me correct the test order:",
+      "tool": "run_python",
+      "args": {
+        "code": "from eventbus import EventBus\n\n# 8 corrected: earlier handler removes a later once handler before it runs\nbus8 = EventBus(); c8 = []\nw = bus8.once(\"e\", lambda: c8.append(\"once\"))\nbus8.subscribe(\"e\", lambda: (c8.append(\"first\"), bus8.unsubscribe(\"e\", w)))\n# reorder: put remover first\nbus8b = EventBus(); c8b = []\nw2 = bus8b.once(\"e\", lambda: c8b.append(\"once\"))\nbus8b.subscribe(\"e\", lambda: (c8b.append(\"first\"), bus8b.unsubscribe(\"e\", w2)))\n# subscribe order: once first -> runs first. Build proper order:\nbus8c = EventBus(); c8c = []\ndef first():\n    c8c.append(\"first\")\n    bus8c.unsubscribe(\"e\", w3)\nw3 = bus8c.once(\"e\", lambda: c8c.append(\"once\"))\nbus8c.subscribe(\"e\", first)\nbus8c.subscribe(\"e\", w3) if False else None\n# w3 already subscribed via once(); need first BEFORE once:\nbus8d = EventBus(); c8d = []\ndef first_d():\n    c8d.append(\"first\")\n    bus8d.unsubscribe(\"e\", w4)\nbus8d.subscribe(\"e\", first_d)\nw4 = bus8d.once(\"e\", lambda: c8d.append(\"once\"))\nbus8d.emit(\"e\")\nassert c8d == [\"first\"], c8d\nprint(\"8 ok:\", c8d)\n\n# 9. empty event\nbus9 = EventBus()\nassert bus9.emit(\"nothing\") == []\nprint(\"9 ok\")\n\n# 10. unsubscribe via returned callable during emit\nbus10 = EventBus(); c10 = []\ndef h():\n    c10.append(\"h\"); off()\noff = bus10.subscribe(\"e\", h)\nbus10.subscribe(\"e\", lambda: c10.append(\"tail\"))\nbus10.emit(\"e\")\nassert c10 == [\"h\", \"tail\"], c10\nprint(\"10 ok:\", c10)\n\n# 11. once wrapper unsubscribed by itself mid-emit doesn't break others (issue example again)\nbus = EventBus(); calls = []\nbus.once(\"save\", lambda: calls.append(\"A\"))\nbus.subscribe(\"save\", lambda: calls.append(\"B\"))\nbus.emit(\"save\")\nassert calls == [\"A\", \"B\"]\nprint(\"11 ok:\", calls)\n\n# 12. duplicate subscription of same handler: called twice, unsubscribe removes one\nbus12 = EventBus(); c12 = []\nf = lambda: c12.append(\"f\")\nbus12.subscribe(\"e\", f); bus12.subscribe(\"e\", f)\nbus12.emit(\"e\")\nassert c12 == [\"f\", \"f\"], c12\nbus12.unsubscribe(\"e\", f)\nc12.clear()\nbus12.emit(\"e\")\nassert c12 == [\"f\"], c12\nprint(\"12 ok:\", c12)\n\n# 13. kwargs passing\nbus13 = EventBus()\nres = bus13.emit(\"k\", a=1) if False else None\nbus13.subscribe(\"k\", lambda a, b=0: a + b)\nassert bus13.emit(\"k\", 5, b=2) == [7]\nprint(\"13 ok\")\n\nprint(\"ALL PASS\")\n"
+      },
+      "output": "exit code 1\nTraceback (most recent call last):\n  File \"<string>\", line 27, in <module>\nAssertionError: ['first', 'once']"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 11,
+      "thought": "My test 8d was wrong \u2014 `once()` returns an unsubscribe callable, not the wrapper itself. Fixing the test:",
+      "tool": "run_python",
+      "args": {
+        "code": "from eventbus import EventBus\n\n# 8: earlier handler removes a later once handler before it runs\nbus8 = EventBus(); c8 = []\ndef first():\n    c8.append(\"first\")\n    off_once()          # off_once unsubscribes the once wrapper\nbus8.subscribe(\"e\", first)\noff_once = bus8.once(\"e\", lambda: c8.append(\"once\"))\nbus8.emit(\"e\")\nassert c8 == [\"first\"], c8\nbus8.emit(\"e\")\nassert c8 == [\"first\"], c8\nprint(\"8 ok:\", c8)\n\n# 9. empty event\nbus9 = EventBus()\nassert bus9.emit(\"nothing\") == []\nprint(\"9 ok\")\n\n# 10. unsubscribe via returned callable during emit\nbus10 = EventBus(); c10 = []\ndef h():\n    c10.append(\"h\"); off()\noff = bus10.subscribe(\"e\", h)\nbus10.subscribe(\"e\", lambda: c10.append(\"tail\"))\nbus10.emit(\"e\")\nassert c10 == [\"h\", \"tail\"], c10\nprint(\"10 ok:\", c10)\n\n# 11. issue example\nbus = EventBus(); calls = []\nbus.once(\"save\", lambda: calls.append(\"A\"))\nbus.subscribe(\"save\", lambda: calls.append(\"B\"))\nbus.emit(\"save\")\nassert calls == [\"A\", \"B\"]\nprint(\"11 ok:\", calls)\n\n# 12. duplicate subscription\nbus12 = EventBus(); c12 = []\nf = lambda: c12.append(\"f\")\nbus12.subscribe(\"e\", f); bus12.subscribe(\"e\", f)\nbus12.emit(\"e\")\nassert c12 == [\"f\", \"f\"], c12\nbus12.unsubscribe(\"e\", f)\nc12.clear(); bus12.emit(\"e\")\nassert c12 == [\"f\"], c12\nprint(\"12 ok:\", c12)\n\n# 13. kwargs\nbus13 = EventBus()\nbus13.subscribe(\"k\", lambda a, b=0: a + b)\nassert bus13.emit(\"k\", 5, b=2) == [7]\nprint(\"13 ok\")\n\n# 14. once runs once even with other handlers after it\nbus14 = EventBus(); c14 = []\nbus14.once(\"e\", lambda: c14.append(\"once\"))\nbus14.subscribe(\"e\", lambda: c14.append(\"sub\"))\nbus14.emit(\"e\"); bus14.emit(\"e\")\nassert c14 == [\"once\", \"sub\", \"sub\"], c14\nprint(\"14 ok:\", c14)\n\n# 15. handler subscribed during emit by a LATER handler not called this emit\nbus15 = EventBus(); c15 = []\ndef late_adder():\n    c15.append(\"late_adder\")\n    bus15.subscribe(\"e\", lambda: c15.append(\"brand_new\"))\nbus15.subscribe(\"e\", lambda: c15.append(\"first\"))\nbus15.subscribe(\"e\", late_adder)\nbus15.emit(\"e\")\nassert c15 == [\"first\", \"late_adder\"], c15\nbus15.emit(\"e\")\nassert c15 == [\"first\", \"late_adder\", \"first\", \"late_adder\", \"brand_new\"], c15\nprint(\"15 ok:\", c15)\n\nprint(\"ALL PASS\")\n"
+      },
+      "output": "exit code 1\nTraceback (most recent call last):\n  File \"<string>\", line 13, in <module>\nAssertionError: ['first', 'first']"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 12,
+      "thought": "Again my assertion was wrong (`first` runs again on the second emit). Correcting:",
+      "tool": "run_python",
+      "args": {
+        "code": "from eventbus import EventBus\n\n# 8: earlier handler removes a later once handler before it runs\nbus8 = EventBus(); c8 = []\ndef first():\n    c8.append(\"first\")\n    off_once()\nbus8.subscribe(\"e\", first)\noff_once = bus8.once(\"e\", lambda: c8.append(\"once\"))\nbus8.emit(\"e\")\nassert c8 == [\"first\"], c8\nbus8.emit(\"e\")\nassert c8 == [\"first\", \"first\"], c8   # once already removed\nprint(\"8 ok:\", c8)\n\nbus9 = EventBus(); assert bus9.emit(\"nothing\") == []; print(\"9 ok\")\n\nbus10 = EventBus(); c10 = []\ndef h():\n    c10.append(\"h\"); off()\noff = bus10.subscribe(\"e\", h)\nbus10.subscribe(\"e\", lambda: c10.append(\"tail\"))\nbus10.emit(\"e\")\nassert c10 == [\"h\", \"tail\"], c10\nprint(\"10 ok:\", c10)\n\nbus = EventBus(); calls = []\nbus.once(\"save\", lambda: calls.append(\"A\"))\nbus.subscribe(\"save\", lambda: calls.append(\"B\"))\nbus.emit(\"save\")\nassert calls == [\"A\", \"B\"]\nprint(\"11 ok:\", calls)\n\nbus12 = EventBus(); c12 = []\nf = lambda: c12.append(\"f\")\nbus12.subscribe(\"e\", f); bus12.subscribe(\"e\", f)\nbus12.emit(\"e\"); assert c12 == [\"f\", \"f\"], c12\nbus12.unsubscribe(\"e\", f); c12.clear(); bus12.emit(\"e\")\nassert c12 == [\"f\"], c12\nprint(\"12 ok:\", c12)\n\nbus13 = EventBus()\nbus13.subscribe(\"k\", lambda a, b=0: a + b)\nassert bus13.emit(\"k\", 5, b=2) == [7]\nprint(\"13 ok\")\n\nbus14 = EventBus(); c14 = []\nbus14.once(\"e\", lambda: c14.append(\"once\"))\nbus14.subscribe(\"e\", lambda: c14.append(\"sub\"))\nbus14.emit(\"e\"); bus14.emit(\"e\")\nassert c14 == [\"once\", \"sub\", \"sub\"], c14\nprint(\"14 ok:\", c14)\n\nbus15 = EventBus(); c15 = []\ndef late_adder():\n    c15.append(\"late_adder\")\n    bus15.subscribe(\"e\", lambda: c15.append(\"brand_new\"))\nbus15.subscribe(\"e\", lambda: c15.append(\"first\"))\nbus15.subscribe(\"e\", late_adder)\nbus15.emit(\"e\")\nassert c15 == [\"first\", \"late_adder\"], c15\nbus15.emit(\"e\")\nassert c15 == [\"first\", \"late_adder\", \"first\", \"late_adder\", \"brand_new\"], c15\nprint(\"15 ok:\", c15)\n\n# 16. unsubscribe twice / never subscribed -> no-op\nb = EventBus()\nb.unsubscribe(\"x\", lambda: None)\ng = lambda: None\nb.subscribe(\"x\", g); b.unsubscribe(\"x\", g); b.unsubscribe(\"x\", g)\nprint(\"16 ok\")\n\n# 17. self-unsubscribing handler mid-emit (issue's second case)\nbus2 = EventBus(); c2 = []\ndef h1():\n    c2.append(\"h1\"); off2()\noff2 = bus2.subscribe(\"e\", h1)\nbus2.subscribe(\"e\", lambda: c2.append(\"h2\"))\nbus2.emit(\"e\")\nassert c2 == [\"h1\", \"h2\"], c2\nprint(\"17 ok:\", c2)\n\nprint(\"ALL PASS\")\n"
+      },
+      "output": "exit code 0\n8 ok: ['first', 'first']\n9 ok\n10 ok: ['h', 'tail']\n11 ok: ['A', 'B']\n12 ok: ['f']\n13 ok\n14 ok: ['once', 'sub', 'sub']\n15 ok: ['first', 'late_adder', 'first', 'late_adder', 'brand_new']\n16 ok\n17 ok: ['h1', 'h2']\nALL PASS"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 13,
+      "thought": "",
+      "tool": "run_tests",
+      "args": {},
+      "output": "ALL TESTS PASSED\n...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 14,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "eventbus/bus.py"
+      },
+      "output": "eventbus/bus.py (lines 1-38 of 38)\n   1 | from typing import Any, Callable\n   2 | \n   3 | \n   4 | class EventBus:\n   5 |     def __init__(self) -> None:\n   6 |         self._handlers: dict[str, list[Callable[..., Any]]] = {}\n   7 | \n   8 |     def subscribe(self, event: str, handler: Callable[..., Any]) -> Callable[[], None]:\n   9 |         self._handlers.setdefault(event, []).append(handler)\n  10 |         return lambda: self.unsubscribe(event, handler)\n  11 | \n  12 |     def unsubscribe(self, event: str, handler: Callable[..., Any]) -> None:\n  13 |         handlers = self._handlers.get(event)\n  14 |         if handlers is None:\n  15 |             return\n  16 |         for index, existing in enumerate(handlers):\n  17 |             if existing is handler:\n  18 |                 del handlers[index]\n  19 |                 return\n  20 | \n  21 |     def once(self, event: str, handler: Callable[..., Any]) -> Callable[[], None]:\n  22 |         def wrapper(*args, **kwargs):\n  23 |             self.unsubscribe(event, wrapper)\n  24 |             return handler(*args, **kwargs)\n  25 |         return self.subscribe(event, wrapper)\n  26 | \n  27 |     def emit(self, event: str, *args, **kwargs) -> list[Any]:\n  28 |         results = []\n  29 |         # Snapshot the handlers subscribed when the emit starts: handlers added\n  30 |         # during the emit must only run from the next emit on, while handlers\n  31 |         # removed during the emit must not run at all.\n  32 |         current = self._handlers.get(event, [])\n  33 |         for handler in list(current):\n  34 |             # Skip handlers that an earlier handler unsubscribed during this emit.\n  35 |             if not any(h is handler for h in self._handlers.get(event, [])):\n  36 |                 continue\n  37 |             results.append(handler(*args, **kwargs))\n  38 |         return results"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 15,
+      "thought": "The fix is complete and verified. \n\n**Root cause:** `emit()` iterated the *live* handler list, so when a handler (e.g. a `once()` wrapper) called `unsubscribe()` mid-emit, `list.remove()` shifted the remaining elements left and the loop's index skipped the next handler \u2014 silently dropping it. Additionally, `unsubscribe()` used `list.remove()`, which raises `ValueError` when the handler isn't subscribed (breaking the \"unsubscribing twice / never-subscribed is a no-op\" requirement).\n\n**Fix (in `eventbus/bus.py`):**\n1. `emit()` now iterates over a snapshot (`list(...)`) of the handlers subscribed when the emit starts, and before invoking each handler it checks (by identity) that the handler is still subscribed. This gives exactly the required semantics: handlers present at emit start each run once in subscription order; handlers added during the emit only run from the next emit; handlers removed during the emit are skipped.\n2. `unsubscribe()` now removes the first identity-matching handler and silently returns if the event or handler is unknown, making double/unknown unsubscribes a no-op.\n\nAll issue requirements verified with a reproduction script (once+subscribe ordering, self-unsubscribe mid-emit, add-during-emit, remove-during-emit, once-runs-once, no-op unsubscribes, duplicate subscriptions, args/kwargs, empty events), and the repo's test suite passes.",
+      "tool": "finish",
+      "args": {
+        "summary": "Fixed EventBus.emit iterating the live handler list, which caused handlers after a once()/self-unsubscribing handler to be skipped, and made unsubscribe a safe no-op for unknown handlers. emit now snapshots the handler list at emit start and skips handlers no longer subscribed (identity check), so all handlers present at emit start run exactly once in order, handlers added mid-emit wait for the next emit, and handlers removed mid-emit are skipped; unsubscribe removes the first identity-matching handler without raising. All issue scenarios verified and the repo test suite passes."
+      },
+      "output": "Done."
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+import * as React from "react";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Skeleton } from "@/components/ui/skeleton";
+import { SiteHeader } from "@/components/site-header";
+import { I18nProvider, useI18n } from "@/i18n";
+import { AuthProvider } from "@/auth/auth";
+import { AuthPage } from "@/auth/auth-page";
+import { HomePage } from "@/pages/home";
+import { ReplaysPage, type Pick } from "@/pages/replays";
+import { ResultsPage } from "@/pages/results";
+import { ComparePage } from "@/pages/compare";
+import { RunPage } from "@/pages/run";
+import { AboutPage } from "@/pages/about";
+import { detectMode, loadOverview } from "@/lib/api";
+import { useRoute } from "@/lib/hooks";
+import type { Overview } from "@/lib/types";
+
+/** The run that shows the project's point best: a team fixing a bug the same model missed alone. */
+export function featuredPick(ov: Overview): Pick | null {
+  for (const r of ov.runs.filter((x) => x.strategy === "team" && x.resolved)) {
+    const solo = ov.runs.find((x) => x.model === r.model && x.strategy !== "team" && x.task === r.task);
+    if (solo && !solo.resolved) return { config: r.config, task: r.task };
+  }
+  const any = ov.runs.find((x) => x.resolved);
+  return any ? { config: any.config, task: any.task } : null;
+}
+
+function Shell() {
+  const { t, lang } = useI18n();
+  const [route, go] = useRoute();
+  const [boot, setBoot] = React.useState<{ mode: "live" | "static"; analytics: boolean; auth: boolean } | null>(null);
+  const [ov, setOv] = React.useState<Overview | null>(null);
+  const [pick, setPick] = React.useState<Pick | null>(null);
+  const [userPicked, setUserPicked] = React.useState(false);
+  const [error, setError] = React.useState("");
+
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const m = await detectMode();
+        setBoot(m);
+        const o = await loadOverview();
+        setOv(o);
+        const f = featuredPick(o);
+        const best = o.summary[0]?.config;
+        const hard = o.runs.find((r) => r.config === best && r.resolved && r.difficulty === "hard" && r.task !== f?.task);
+        setPick(hard ? { config: hard.config, task: hard.task } : f);
+      } catch (e) {
+        setError(String((e as Error).message ?? e));
+      }
+    })();
+  }, []);
+
+  // Spring Boot can take a minute to start: keep checking until accounts come online.
+  const [waitedSince] = React.useState(() => Date.now());
+  const [now, setNow] = React.useState(Date.now());
+  React.useEffect(() => {
+    if (!boot || boot.mode !== "live" || boot.auth) return;
+    const id = setInterval(async () => {
+      setNow(Date.now());
+      const m = await detectMode();
+      if (m.auth || m.mode !== boot.mode) setBoot(m);
+    }, 3000);
+    return () => clearInterval(id);
+  }, [boot]);
+  const authStarting = !!boot && boot.mode === "live" && !boot.auth && now - waitedSince < 120_000;
+
+  const open = (config: string, task: string) => { setPick({ config, task }); setUserPicked(true); go("replays"); };
+
+  let page: React.ReactNode = <Skeleton className="mt-14 h-[600px] rounded-3xl" />;
+  if (error) page = <p className="py-20 text-destructive">{t("common.loadError", { error })}</p>;
+  else if (route === "login") page = <AuthPage onDone={() => go("run")} starting={authStarting} />;
+  else if (ov && boot) {
+    page = {
+      home: <HomePage ov={ov} onOpen={open} mode={boot.mode} />,
+      replays: <ReplaysPage ov={ov} pick={pick} setPick={(p) => { setPick(p); setUserPicked(true); }} autoplay={userPicked} />,
+      results: <ResultsPage ov={ov} onOpen={open} />,
+      compare: <ComparePage ov={ov} onOpen={open} />,
+      run: <RunPage ov={ov} mode={boot.mode} starting={authStarting} />,
+      about: <AboutPage mode={boot.mode} analytics={boot.analytics} />,
+    }[route] ?? <HomePage ov={ov} onOpen={open} mode={boot.mode} />;
+  }
+
+  return (
+    <AuthProvider available={!!boot?.auth}>
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">
+        {t("common.skip")}
+      </a>
+      <SiteHeader route={route} mode={boot?.mode ?? "static"} />
+      <main id="main" className="mx-auto max-w-7xl px-4 sm:px-6">{page}</main>
+      <footer className="mx-auto max-w-7xl border-t px-4 py-8 text-sm text-muted-foreground sm:px-6">
+        <p>{t("footer.text")}</p>
+        {ov?.generated && <p>{t("footer.generated", { date: new Date(ov.generated.replace(" ", "T")).toLocaleDateString(lang, { dateStyle: "long" }) })}</p>}
+      </footer>
+      <Toaster position="bottom-right" />
+    </AuthProvider>
+  );
+}
+
+export function App() {
+  return (
+    <I18nProvider>
+      <TooltipProvider><Shell /></TooltipProvider>
+    </I18nProvider>
+  );
+}

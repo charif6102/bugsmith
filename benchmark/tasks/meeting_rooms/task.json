@@ -1,0 +1,1 @@
+{"id": "meeting_rooms", "title": "Room scheduler double-books and reports wrong free slots", "difficulty": "hard", "skills": ["intervals", "heaps", "sorting ties", "bugs across files"]}

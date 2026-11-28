@@ -1,0 +1,191 @@
+{
+  "config": "nim:nvidia/nemotron-3-ultra-550b-a55b",
+  "model": "nim:nvidia/nemotron-3-ultra-550b-a55b",
+  "strategy": "solo",
+  "attempts": 1,
+  "task": "business_days",
+  "difficulty": "medium",
+  "resolved": false,
+  "visible_passed": true,
+  "hidden_passed": false,
+  "hidden_tests_passed": 7,
+  "hidden_tests_total": 8,
+  "hidden_output": "......F.\n======================================================================\nFAIL: test_holidays_generator_consumed_once (_hidden.test_hidden.TestHidden.test_holidays_generator_consumed_once)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\pc\\AppData\\Local\\Temp\\bugsmith_gyp9ajaz\\business_days\\_hidden\\test_hidden.py\", line 46, in test_holidays_generator_consumed_once\n    self.assertEqual(business_days_between(MON, NEXT_MON, gen), 3)\nAssertionError: 5 != 3\n\n----------------------------------------------------------------------\nRan 8 tests in 0.005s\n\nFAILED (failures=1)",
+  "finished": true,
+  "self_accepted": true,
+  "attempts_used": 1,
+  "chosen_attempt": 1,
+  "steps": 13,
+  "seconds": 225.3,
+  "prompt_tokens": 45598,
+  "completion_tokens": 6545,
+  "cost": 0.0,
+  "files_changed": [
+    "workdays/calendar.py"
+  ],
+  "summary": "Fixed three bugs in workdays/calendar.py:\n\n1. **`is_business_day`**: The condition `d.weekday() < 6` incorrectly included Saturday (weekday 5). Changed to `< 5` so only Monday-Friday (0-4) are business days.\n\n2. **`business_days_between`**: \n   - Loop used `d <= end` (inclusive) but spec requires end-exclusive (`start <= d < end`). Changed to `d < end`.\n   - Missing handling for `end < start` case. Added recursive call returning negated result.\n\n3. **`add_business_days`**: Only handled positive `n`. Added `elif n < 0` branch that steps backward, incrementing `n` when a business day is found. `n == 0` now correctly returns `start` unchanged.\n\nAll issue examples now work correctly and the test suite passes.",
+  "error": "",
+  "patch": "--- a/workdays/calendar.py\n+++ b/workdays/calendar.py\n@@ -3,13 +3,17 @@\n \n \n def is_business_day(d: date, holidays: Iterable[date] = ()) -> bool:\n-    return d.weekday() < 6 and d not in holidays\n+    return d.weekday() < 5 and d not in holidays\n \n \n def business_days_between(start: date, end: date, holidays: Iterable[date] = ()) -> int:\n+    if start == end:\n+        return 0\n+    if end < start:\n+        return -business_days_between(end, start, holidays)\n     count = 0\n     d = start\n-    while d <= end:\n+    while d < end:\n         if is_business_day(d, holidays):\n             count += 1\n         d += timedelta(days=1)\n@@ -18,8 +22,14 @@\n \n def add_business_days(start: date, n: int, holidays: Iterable[date] = ()) -> date:\n     d = start\n-    while n > 0:\n-        d += timedelta(days=1)\n-        if is_business_day(d, holidays):\n-            n -= 1\n+    if n > 0:\n+        while n > 0:\n+            d += timedelta(days=1)\n+            if is_business_day(d, holidays):\n+                n -= 1\n+    elif n < 0:\n+        while n < 0:\n+            d -= timedelta(days=1)\n+            if is_business_day(d, holidays):\n+                n += 1\n     return d\n",
+  "attempt_log": [
+    {
+      "attempt": 1,
+      "finished": true,
+      "changed_code": true,
+      "visible_tests_pass": true,
+      "reviewer_approved": null,
+      "error": "",
+      "accepted": true,
+      "summary": "Fixed three bugs in workdays/calendar.py:\n\n1. **`is_business_day`**: The condition `d.weekday() < 6` incorrectly included Saturday (weekday 5). Changed to `< 5` so only Monday-Friday (0-4) are business days.\n\n2. **`business_days_between`**: \n   - Loop used `d <= end` (inclusive) but spec requires end-exclusive (`start <= d < end`). Changed to `d < end`.\n   - Missing handling for `end < start` case. Added recursive call returning negated result.\n\n3. **`add_business_days`**: Only handled positive `n`. Added `elif n < 0` branch that steps backward, incrementing `n` when a business day is found. `n == 0` now correctly returns `start` unchanged.\n\nAll issue examples now work correctly and the test suite passes."
+    }
+  ],
+  "outcome": "partial_fix",
+  "trajectory": [
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 1,
+      "thought": "",
+      "tool": "list_files",
+      "args": {
+        "path": "."
+      },
+      "output": "tests/__init__.py  (0 lines)\ntests/test_basic.py  (16 lines)\nworkdays/__init__.py  (4 lines)\nworkdays/calendar.py  (25 lines)\nworkdays/holidays.py  (10 lines)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 2,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "workdays/__init__.py"
+      },
+      "output": "workdays/__init__.py (lines 1-4 of 4)\n   1 | from .calendar import add_business_days, business_days_between, is_business_day\n   2 | from .holidays import load_holidays\n   3 | \n   4 | __all__ = [\"add_business_days\", \"business_days_between\", \"is_business_day\", \"load_holidays\"]"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 3,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "workdays/calendar.py"
+      },
+      "output": "workdays/calendar.py (lines 1-25 of 25)\n   1 | from datetime import date, timedelta\n   2 | from typing import Iterable\n   3 | \n   4 | \n   5 | def is_business_day(d: date, holidays: Iterable[date] = ()) -> bool:\n   6 |     return d.weekday() < 6 and d not in holidays\n   7 | \n   8 | \n   9 | def business_days_between(start: date, end: date, holidays: Iterable[date] = ()) -> int:\n  10 |     count = 0\n  11 |     d = start\n  12 |     while d <= end:\n  13 |         if is_business_day(d, holidays):\n  14 |             count += 1\n  15 |         d += timedelta(days=1)\n  16 |     return count\n  17 | \n  18 | \n  19 | def add_business_days(start: date, n: int, holidays: Iterable[date] = ()) -> date:\n  20 |     d = start\n  21 |     while n > 0:\n  22 |         d += timedelta(days=1)\n  23 |         if is_business_day(d, holidays):\n  24 |             n -= 1\n  25 |     return d"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 4,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "workdays/holidays.py"
+      },
+      "output": "workdays/holidays.py (lines 1-10 of 10)\n   1 | from datetime import date\n   2 | from typing import Iterable, Iterator\n   3 | \n   4 | \n   5 | def load_holidays(lines: Iterable[str]) -> Iterator[date]:\n   6 |     \"\"\"Parse ISO dates, one per line; blank lines and # comments are skipped.\"\"\"\n   7 |     for line in lines:\n   8 |         line = line.split(\"#\", 1)[0].strip()\n   9 |         if line:\n  10 |             yield date.fromisoformat(line)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 5,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "tests/test_basic.py"
+      },
+      "output": "tests/test_basic.py (lines 1-16 of 16)\n   1 | import unittest\n   2 | from datetime import date\n   3 | \n   4 | from workdays import add_business_days, is_business_day, load_holidays\n   5 | \n   6 | \n   7 | class TestBasic(unittest.TestCase):\n   8 |     def test_weekday(self):\n   9 |         self.assertTrue(is_business_day(date(2026, 11, 25)))   # Wednesday\n  10 |         self.assertFalse(is_business_day(date(2026, 11, 29)))  # Sunday\n  11 | \n  12 |     def test_add_midweek(self):\n  13 |         self.assertEqual(add_business_days(date(2026, 11, 23), 2), date(2026, 11, 25))\n  14 | \n  15 |     def test_load_holidays(self):\n  16 |         self.assertEqual(list(load_holidays([\"2026-12-25\", \"\", \"# none\"])), [date(2026, 12, 25)])"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 6,
+      "thought": "Now let me reproduce the issue to understand the bugs better:\n",
+      "tool": "run_python",
+      "args": {
+        "code": "from datetime import date\nfrom workdays import business_days_between, add_business_days, is_business_day\n\n# Test is_business_day\nprint(\"is_business_day tests:\")\nprint(f\"  Monday 2026-11-23: {is_business_day(date(2026, 11, 23))}\")  # Monday\nprint(f\"  Friday 2026-11-27: {is_business_day(date(2026, 11, 27))}\")  # Friday\nprint(f\"  Saturday 2026-11-28: {is_business_day(date(2026, 11, 28))}\")  # Saturday\nprint(f\"  Sunday 2026-11-29: {is_business_day(date(2026, 11, 29))}\")  # Sunday\n\n# Test business_days_between\nprint(\"\\nbusiness_days_between tests:\")\nresult = business_days_between(date(2026, 11, 23), date(2026, 11, 30))  # Mon -> next Mon\nprint(f\"  Mon 2026-11-23 to Mon 2026-11-30: {result} (expected 5)\")\n\n# Test add_business_days\nprint(\"\\nadd_business_days tests:\")\nresult = add_business_days(date(2026, 11, 27), 1)  # Friday + 1 business day\nprint(f\"  Friday 2026-11-27 + 1: {result} (expected Monday 2026-11-30)\")\n\nresult = add_business_days(date(2026, 11, 30), -1)  # Monday - 1 business day\nprint(f\"  Monday 2026-11-30 - 1: {result} (expected Friday 2026-11-27)\")\n\n# Test negative business_days_between\nprint(\"\\nNegative business_days_between:\")\nresult = business_days_between(date(2026, 11, 30), date(2026, 11, 23))\nprint(f\"  Mon 2026-11-30 to Mon 2026-11-23: {result} (expected -5)\")"
+      },
+      "output": "exit code 0\nis_business_day tests:\n  Monday 2026-11-23: True\n  Friday 2026-11-27: True\n  Saturday 2026-11-28: True\n  Sunday 2026-11-29: False\n\nbusiness_days_between tests:\n  Mon 2026-11-23 to Mon 2026-11-30: 7 (expected 5)\n\nadd_business_days tests:\n  Friday 2026-11-27 + 1: 2026-11-28 (expected Monday 2026-11-30)\n  Monday 2026-11-30 - 1: 2026-11-30 (expected Friday 2026-11-27)\n\nNegative business_days_between:\n  Mon 2026-11-30 to Mon 2026-11-23: 0 (expected -5)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 7,
+      "thought": "Now I understand the bugs. Let me analyze each function:\n\n1. **`is_business_day`**: `weekday()` returns 0=Monday to 6=Sunday. The condition `d.weekday() < 6` includes Saturday (5). Should be `< 5`.\n\n2. **`business_days_between`**: \n   - Loop uses `d <= end` but should be `d < end` (end exclusive)\n   - Doesn't handle `end < start` case (should return negative)\n\n3. **`add_business_days`**: \n   - Doesn't handle negative `n` at all (loop only runs when `n > 0`)\n   - The forward logic is correct once `is_business_day` is fixed\n\nLet me fix all three functions:\n",
+      "tool": "replace_in_file",
+      "args": {
+        "path": "workdays/calendar.py",
+        "old": "def is_business_day(d: date, holidays: Iterable[date] = ()) -> bool:\n    return d.weekday() < 6 and d not in holidays",
+        "new": "def is_business_day(d: date, holidays: Iterable[date] = ()) -> bool:\n    return d.weekday() < 5 and d not in holidays"
+      },
+      "output": "Edited workdays/calendar.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 8,
+      "thought": "",
+      "tool": "replace_in_file",
+      "args": {
+        "path": "workdays/calendar.py",
+        "old": "def business_days_between(start: date, end: date, holidays: Iterable[date] = ()) -> int:\n    count = 0\n    d = start\n    while d <= end:\n        if is_business_day(d, holidays):\n            count += 1\n        d += timedelta(days=1)\n    return count",
+        "new": "def business_days_between(start: date, end: date, holidays: Iterable[date] = ()) -> int:\n    if start == end:\n        return 0\n    if end < start:\n        return -business_days_between(end, start, holidays)\n    count = 0\n    d = start\n    while d < end:\n        if is_business_day(d, holidays):\n            count += 1\n        d += timedelta(days=1)\n    return count"
+      },
+      "output": "Edited workdays/calendar.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 9,
+      "thought": "",
+      "tool": "replace_in_file",
+      "args": {
+        "path": "workdays/calendar.py",
+        "old": "def add_business_days(start: date, n: int, holidays: Iterable[date] = ()) -> date:\n    d = start\n    while n > 0:\n        d += timedelta(days=1)\n        if is_business_day(d, holidays):\n            n -= 1\n    return d",
+        "new": "def add_business_days(start: date, n: int, holidays: Iterable[date] = ()) -> date:\n    d = start\n    if n > 0:\n        while n > 0:\n            d += timedelta(days=1)\n            if is_business_day(d, holidays):\n                n -= 1\n    elif n < 0:\n        while n < 0:\n            d -= timedelta(days=1)\n            if is_business_day(d, holidays):\n                n += 1\n    return d"
+      },
+      "output": "Edited workdays/calendar.py."
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 10,
+      "thought": "",
+      "tool": "run_python",
+      "args": {
+        "code": "from datetime import date\nfrom workdays import business_days_between, add_business_days, is_business_day\n\n# Test is_business_day\nprint(\"is_business_day tests:\")\nprint(f\"  Monday 2026-11-23: {is_business_day(date(2026, 11, 23))}\")  # Monday\nprint(f\"  Friday 2026-11-27: {is_business_day(date(2026, 11, 27))}\")  # Friday\nprint(f\"  Saturday 2026-11-28: {is_business_day(date(2026, 11, 28))}\")  # Saturday\nprint(f\"  Sunday 2026-11-29: {is_business_day(date(2026, 11, 29))}\")  # Sunday\n\n# Test business_days_between\nprint(\"\\nbusiness_days_between tests:\")\nresult = business_days_between(date(2026, 11, 23), date(2026, 11, 30))  # Mon -> next Mon\nprint(f\"  Mon 2026-11-23 to Mon 2026-11-30: {result} (expected 5)\")\n\n# Test add_business_days\nprint(\"\\nadd_business_days tests:\")\nresult = add_business_days(date(2026, 11, 27), 1)  # Friday + 1 business day\nprint(f\"  Friday 2026-11-27 + 1: {result} (expected Monday 2026-11-30)\")\n\nresult = add_business_days(date(2026, 11, 30), -1)  # Monday - 1 business day\nprint(f\"  Monday 2026-11-30 - 1: {result} (expected Friday 2026-11-27)\")\n\n# Test negative business_days_between\nprint(\"\\nNegative business_days_between:\")\nresult = business_days_between(date(2026, 11, 30), date(2026, 11, 23))\nprint(f\"  Mon 2026-11-30 to Mon 2026-11-23: {result} (expected -5)\")\n\n# Test n=0\nprint(\"\\nadd_business_days with n=0:\")\nresult = add_business_days(date(2026, 11, 27), 0)\nprint(f\"  Friday 2026-11-27 + 0: {result} (expected Friday 2026-11-27)\")\n\n# Test same day business_days_between\nprint(\"\\nbusiness_days_between same day:\")\nresult = business_days_between(date(2026, 11, 23), date(2026, 11, 23))\nprint(f\"  Mon 2026-11-23 to Mon 2026-11-23: {result} (expected 0)\")\n\n# Test with holidays\nprint(\"\\nWith holidays:\")\nholidays = [date(2026, 11, 25)]  # Wednesday is a holiday\nresult = business_days_between(date(2026, 11, 23), date(2026, 11, 30), holidays)\nprint(f\"  Mon 2026-11-23 to Mon 2026-11-30 (Wed holiday): {result} (expected 4)\")\n\nresult = add_business_days(date(2026, 11, 24), 1, holidays)  # Tuesday + 1, Wed is holiday\nprint(f\"  Tue 2026-11-24 + 1 (Wed holiday): {result} (expected Thursday 2026-11-26)\")\n\nresult = add_business_days(date(2026, 11, 26), -1, holidays)  # Thursday - 1, Wed is holiday\nprint(f\"  Thu 2026-11-26 - 1 (Wed holiday): {result} (expected Tuesday 2026-11-24)\")"
+      },
+      "output": "exit code 0\nis_business_day tests:\n  Monday 2026-11-23: True\n  Friday 2026-11-27: True\n  Saturday 2026-11-28: False\n  Sunday 2026-11-29: False\n\nbusiness_days_between tests:\n  Mon 2026-11-23 to Mon 2026-11-30: 5 (expected 5)\n\nadd_business_days tests:\n  Friday 2026-11-27 + 1: 2026-11-30 (expected Monday 2026-11-30)\n  Monday 2026-11-30 - 1: 2026-11-27 (expected Friday 2026-11-27)\n\nNegative business_days_between:\n  Mon 2026-11-30 to Mon 2026-11-23: -5 (expected -5)\n\nadd_business_days with n=0:\n  Friday 2026-11-27 + 0: 2026-11-27 (expected Friday 2026-11-27)\n\nbusiness_days_between same day:\n  Mon 2026-11-23 to Mon 2026-11-23: 0 (expected 0)\n\nWith holidays:\n  Mon 2026-11-23 to Mon 2026-11-30 (Wed holiday): 4 (expected 4)\n  Tue 2026-11-24 + 1 (Wed holiday): 2026-11-26 (expected Thursday 2026-11-26)\n  Thu 2026-11-26 - 1 (Wed holiday): 2026-11-24 (expected Tuesday 2026-11-24)"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 11,
+      "thought": "All the issue examples work correctly now. Let me run the existing test suite:\n",
+      "tool": "run_tests",
+      "args": {},
+      "output": "ALL TESTS PASSED\n...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 12,
+      "thought": "",
+      "tool": "read_file",
+      "args": {
+        "path": "workdays/calendar.py"
+      },
+      "output": "workdays/calendar.py (lines 1-35 of 35)\n   1 | from datetime import date, timedelta\n   2 | from typing import Iterable\n   3 | \n   4 | \n   5 | def is_business_day(d: date, holidays: Iterable[date] = ()) -> bool:\n   6 |     return d.weekday() < 5 and d not in holidays\n   7 | \n   8 | \n   9 | def business_days_between(start: date, end: date, holidays: Iterable[date] = ()) -> int:\n  10 |     if start == end:\n  11 |         return 0\n  12 |     if end < start:\n  13 |         return -business_days_between(end, start, holidays)\n  14 |     count = 0\n  15 |     d = start\n  16 |     while d < end:\n  17 |         if is_business_day(d, holidays):\n  18 |             count += 1\n  19 |         d += timedelta(days=1)\n  20 |     return count\n  21 | \n  22 | \n  23 | def add_business_days(start: date, n: int, holidays: Iterable[date] = ()) -> date:\n  24 |     d = start\n  25 |     if n > 0:\n  26 |         while n > 0:\n  27 |             d += timedelta(days=1)\n  28 |             if is_business_day(d, holidays):\n  29 |                 n -= 1\n  30 |     elif n < 0:\n  31 |         while n < 0:\n  32 |             d -= timedelta(days=1)\n  33 |             if is_business_day(d, holidays):\n  34 |                 n += 1\n  35 |     return d"
+    },
+    {
+      "attempt": 1,
+      "role": "solo",
+      "step": 13,
+      "thought": "",
+      "tool": "finish",
+      "args": {
+        "summary": "Fixed three bugs in workdays/calendar.py:\n\n1. **`is_business_day`**: The condition `d.weekday() < 6` incorrectly included Saturday (weekday 5). Changed to `< 5` so only Monday-Friday (0-4) are business days.\n\n2. **`business_days_between`**: \n   - Loop used `d <= end` (inclusive) but spec requires end-exclusive (`start <= d < end`). Changed to `d < end`.\n   - Missing handling for `end < start` case. Added recursive call returning negated result.\n\n3. **`add_business_days`**: Only handled positive `n`. Added `elif n < 0` branch that steps backward, incrementing `n` when a business day is found. `n == 0` now correctly returns `start` unchanged.\n\nAll issue examples now work correctly and the test suite passes."
+      },
+      "output": "Done."
+    }
+  ]
+}
