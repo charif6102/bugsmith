@@ -9,7 +9,7 @@ reviewer), or retrying with **Reflexion-style self-critique**. Then **hidden tes
 
 A full-stack web app lets anyone replay every step an agent took, compare models bug by bug, and start new
 runs live: **React + shadcn/ui** front end in **English, French and Spanish**, a **Node.js** gateway streaming
-live events, and a **Spring Boot** service with **Spring Security** accounts and an **H2** database. The agent
+live events, and a **Spring Boot** service with **Spring Security** accounts, plans and credits in **PostgreSQL**. The agent
 engine itself is pure Python with zero dependencies and runs on any laptop: models come from **NVIDIA's API
 catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 
@@ -23,6 +23,28 @@ catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 | **Compare.** Fix rates, hidden-test pass rates, how often each AI was right when it said "done", and a bug-by-bug head to head of any two AIs. | ![Results](docs/web-results.png) |
 | **Run it live.** Signed-in users choose models and bugs and watch every agent work in real time (Server-Sent Events). | ![Sign in](docs/web-login.png) |
 
+**Fix my code.** Give the AI a Python project folder on the computer running Bugsmith and describe the problem.
+The AI works on a copy and you watch every step live. Then you see the diff and either press **Apply to my files**
+or throw it away. You can undo an applied fix, and Bugsmith never overwrites a file you edited after the fix started.
+Only folders under `BUGSMITH_FIX_ROOTS` are allowed (by default, your home folder).
+
+**Plans and credits.** Each account has a plan, and its credits refill every 30 days:
+
+| Plan | Credits / month | Team of three AIs | Bugs per run |
+|---|---|---|---|
+| Free | 20 | no | 3 |
+| Pro | 300 | yes | 15 |
+| Team | 1500 | yes | 15 |
+
+Each attempt with a paid model costs 1 credit (solo), 2 (reflexion) or 3 (team of three). Offline and local Ollama
+models are free. Bugsmith charges credits before a run starts, inside a database row lock, so two requests can
+never spend the same credit. It refunds attempts that never reached the model. Every change goes into a credit
+history the user can read on the **Account** page.
+
+The first account created becomes the **admin**. The **Admin** page lists every account with its plan, credits and
+last sign-in, and lets the admin change plans, add or remove credits, and approve upgrade requests. There are no
+card payments yet: **Upgrade** sends a request that the admin approves.
+
 ### Architecture
 
 ![Architecture](docs/web-architecture.png)
@@ -31,7 +53,7 @@ catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 |---|---|---|
 | `web2/` | React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui (Radix), lucide icons | Pages, replays, live view; EN/FR/ES; light and dark mode |
 | `gateway/` | Node.js (no dependencies), Server-Sent Events | REST API, session checks, rate limiting, starts Python runs and streams their events |
-| `analytics/` | Java 17+, Spring Boot 3, Spring Security, Spring Data JPA, H2 | Accounts and sessions, rankings and comparisons stored in SQL |
+| `analytics/` | Java 17+, Spring Boot 3, Spring Security, Spring Data JPA, PostgreSQL, Flyway | Accounts, plans, credits and their history, admin, rankings |
 | `bugsmith/` | Python (no dependencies) | The agents, tool sandbox, benchmark and grader |
 
 The gateway asks Spring Boot for rankings and computes the same numbers itself if the service is down, so
@@ -46,11 +68,19 @@ site that can be hosted on GitHub Pages.
 - Cross-site requests refused by both the gateway and Spring Boot (Origin check on every state-changing request).
 - Sign-in **rate-limited** (10 per minute per address); accounts **lock for 15 minutes** after 5 wrong passwords.
 - Live runs spend the owner's API key, so they need a signed-in user, and the gateway **fails closed** if the accounts service is down.
+- Credits can only be charged through the user's own session. Refunds need a secret shared by the gateway and Spring Boot, and a fresh secret is made at every start.
+- Each "Fix my code" job is visible only to the user who started it. Folders outside the allowed roots are refused.
 - Strict **Content-Security-Policy** and security headers; the site loads no third-party scripts, fonts or trackers.
 
 ### Run the website
 
+Accounts, plans and credits need PostgreSQL 14 or newer. On Windows, run `setup_database.bat` once: it creates a
+`bugsmith` database and user and writes `database.properties` (never committed). You type the password of
+PostgreSQL's admin user yourself. On other systems, create the database yourself, then set `DB_URL`, `DB_USER` and
+`DB_PASSWORD`. The tables are created on first start by Flyway migrations.
+
 ```bash
+setup_database.bat                 # Windows, once: creates the PostgreSQL database
 start_web.bat                      # Windows: builds if needed, starts both services, opens http://127.0.0.1:4280
 stop_web.bat                       # stops them
 
@@ -58,7 +88,7 @@ stop_web.bat                       # stops them
 cd web2 && npm install && npm run build && cd ..
 node gateway/server.mjs            # http://127.0.0.1:4280
 cd analytics && mvn spring-boot:run   # accounts + rankings on :4290 (Java 17+)
-docker compose up --build          # both services in containers (live runs need Python)
+docker compose up --build          # PostgreSQL + both services in containers (live runs need Python)
 ```
 
 ## Results
@@ -239,7 +269,7 @@ bugsmith/
   cli.py         list · validate · bench · fix · serve · report · merge
 web2/            React + shadcn/ui site in 3 languages (try it, replays, results, compare, live runs, accounts)
 gateway/         Node.js API gateway with live event streaming, plus its tests
-analytics/       Spring Boot service: Spring Security accounts, JPA + H2 rankings, with tests
+analytics/       Spring Boot service: accounts, plans, credits (PostgreSQL + Flyway), admin, rankings, with tests
 benchmark/tasks/ 15 tasks (issue, buggy repo, hidden tests, reference solution)
 tests/           38 offline tests
 docs/            DESIGN.md, ADDING_TASKS.md
