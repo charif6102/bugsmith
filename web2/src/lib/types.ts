@@ -37,4 +37,20 @@ export interface LiveEvent {
   step?: number; verdict?: string; feedback?: string; text?: string; error?: string; row?: any; attempt?: number;
 }
 
-export interface User { id: number; name: string; email: string; createdAt: string }
+export interface User {
+  id: number; name: string; email: string; createdAt: string;
+  role: "USER" | "ADMIN"; plan: string; credits: number; creditsResetAt: string;
+}
+export interface Plan { code: string; name: string; monthlyCredits: number; priceCents: number; teamAllowed: boolean; maxBugsPerRun: number }
+export interface CreditTx { id: number; delta: number; balanceAfter: number; kind: string; description: string | null; at: string }
+export interface Account { user: User; plan: Plan; spentThisPeriod: number; transactions: CreditTx[]; pendingUpgrade: string | null }
+export interface AdminUser {
+  id: number; name: string; email: string; role: "USER" | "ADMIN"; plan: string; credits: number; creditsResetAt: string;
+  createdAt: string; lastLoginAt: string | null; locked: boolean; spentThisPeriod: number;
+}
+export interface UpgradeRow { id: number; userId: number; userName: string; userEmail: string; currentPlan: string; requestedPlan: string; createdAt: string }
+export interface FixResult { accepted: boolean; attempts: number; steps: number; cost: number; summary: string; error: string; files: string[]; patch: string }
+export interface FixJob {
+  id: string; status: "running" | "finished" | "failed"; repo: string; issue: string; model: string; strategy: string;
+  startedAt: number; result: FixResult | null; applied: boolean; charged: number;
+}

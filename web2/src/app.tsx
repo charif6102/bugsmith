@@ -12,6 +12,10 @@ import { ResultsPage } from "@/pages/results";
 import { ComparePage } from "@/pages/compare";
 import { RunPage } from "@/pages/run";
 import { AboutPage } from "@/pages/about";
+import { FixPage } from "@/pages/fix";
+import { PricingPage } from "@/pages/pricing";
+import { AccountPage } from "@/pages/account";
+import { AdminPage } from "@/pages/admin";
 import { detectMode, loadOverview } from "@/lib/api";
 import { useRoute } from "@/lib/hooks";
 import type { Overview } from "@/lib/types";
@@ -79,6 +83,10 @@ function Shell() {
       compare: <ComparePage ov={ov} onOpen={open} />,
       run: <RunPage ov={ov} mode={boot.mode} starting={authStarting} />,
       about: <AboutPage mode={boot.mode} analytics={boot.analytics} />,
+      fix: <FixPage mode={boot.mode} starting={authStarting} />,
+      pricing: <PricingPage />,
+      account: <AccountPage />,
+      admin: <AdminPage />,
     }[route] ?? <HomePage ov={ov} onOpen={open} mode={boot.mode} />;
   }
 

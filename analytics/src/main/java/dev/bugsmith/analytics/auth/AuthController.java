@@ -25,20 +25,25 @@ public class AuthController {
     public record LoginRequest(String email, String password) {
     }
 
-    public record UserView(Long id, String name, String email, Instant createdAt) {
-        static UserView of(AppUser u) {
-            return new UserView(u.getId(), u.getName(), u.getEmail(), u.getCreatedAt());
+    public record UserView(Long id, String name, String email, String role, String plan, int credits,
+                           Instant creditsResetAt, Instant createdAt) {
+        public static UserView of(AppUser u) {
+            return new UserView(u.getId(), u.getName(), u.getEmail(), u.getRole().name(), u.getPlanCode(),
+                    u.getCreditsRemaining(), u.getCreditsResetAt(), u.getCreatedAt());
         }
     }
 
     private final AuthService auth;
     private final AppUserRepository users;
     private final SecurityContextRepository contexts;
+    private final dev.bugsmith.analytics.billing.CreditService credits;
 
-    public AuthController(AuthService auth, AppUserRepository users, SecurityContextRepository contexts) {
+    public AuthController(AuthService auth, AppUserRepository users, SecurityContextRepository contexts,
+                          dev.bugsmith.analytics.billing.CreditService credits) {
         this.auth = auth;
         this.users = users;
         this.contexts = contexts;
+        this.credits = credits;
     }
 
     @PostMapping("/register")
@@ -58,7 +63,7 @@ public class AuthController {
     @GetMapping("/me")
     public ResponseEntity<Map<String, Object>> me(Authentication authentication) {
         return users.findByEmail(authentication.getName())
-                .<ResponseEntity<Map<String, Object>>>map(u -> ResponseEntity.ok(Map.of("user", UserView.of(u))))
+                .<ResponseEntity<Map<String, Object>>>map(u -> ResponseEntity.ok(Map.of("user", UserView.of(credits.current(u.getId())))))
                 .orElseGet(() -> ResponseEntity.status(401).body(Map.of("error", "unauthorized")));
     }
 
@@ -68,11 +73,6 @@ public class AuthController {
         if (session != null) session.invalidate();
         SecurityContextHolder.clearContext();
         return Map.of("ok", true);
-    }
-
-    @ExceptionHandler(AuthException.class)
-    public ResponseEntity<Map<String, String>> failed(AuthException e) {
-        return ResponseEntity.status(e.status()).body(Map.of("error", e.code()));
     }
 
     /** Stores the signed-in user in a new session id (prevents session fixation). */

@@ -1,11 +1,14 @@
 @echo off
 rem Starts the Bugsmith website: Node.js gateway on http://127.0.0.1:4280,
-rem plus the Spring Boot analytics service when Maven and Java are installed.
+rem plus the Spring Boot service (accounts, plans, credits in PostgreSQL) when Maven, Java and the database are set up.
 cd /d "%~dp0"
 call scripts\_findpython.bat || exit /b 1
 where node >nul 2>nul || goto nonode
 if not exist web2\dist\index.html goto build
 :built
+rem A fresh shared secret for each start: only the gateway can ask Spring Boot to refund credits
+for /f %%T in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"') do set "BUGSMITH_INTERNAL_TOKEN=%%T"
+if not exist database.properties goto nodb
 where mvn >nul 2>nul || goto nomaven
 where java >nul 2>nul || goto nomaven
 rem JAVA_HOME is often stale after a Java upgrade: fall back to the java.exe on PATH
@@ -21,8 +24,12 @@ echo [bugsmith] Using Java at %JAVA_HOME%
 echo [bugsmith] Starting the Spring Boot analytics service in a new window (first start downloads dependencies)...
 start "Bugsmith analytics (Spring Boot)" /d "%~dp0analytics" cmd /k mvn spring-boot:run
 goto gateway
+:nodb
+echo [bugsmith] Accounts, plans and credits need PostgreSQL. Run setup_database.bat once, then start this again.
+echo [bugsmith] Until then the site works without accounts (replays and results only).
+goto gateway
 :nomaven
-echo [bugsmith] Maven or Java not found: the site will use the Node.js analytics instead. That is fine.
+echo [bugsmith] Maven or Java not found: accounts are off and the site uses the Node.js analytics instead.
 :gateway
 set "PYTHON=%PY%"
 echo [bugsmith] Starting the website. Your browser opens by itself; close this window to stop it.

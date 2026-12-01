@@ -24,3 +24,7 @@ results/tools.txt
 results/probe.txt
 results/key_status.txt
 results/*/report.html
+database.properties
+fix_runs/
+bugsmith_runs/
+web2/node_modules

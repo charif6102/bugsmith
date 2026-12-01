@@ -211,12 +211,35 @@ def cmd_bench(args: argparse.Namespace) -> None:
     print(f"\nOpen {out / 'report.html'} in your browser, or run: python -m bugsmith serve")
 
 
+# Folders never copied when fixing someone's project (environments, caches, build output).
+FIX_IGNORE = ("__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", ".mypy_cache", "fix_runs", "bugsmith_runs",
+              ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "*.pyc", "*.egg-info")
+
+
+def _changed_files(before: Path, after: Path) -> list[str]:
+    """Relative paths that differ between two copies (added, removed or edited), caches excluded."""
+    def files(root: Path) -> dict[str, Path]:
+        return {p.relative_to(root).as_posix(): p for p in root.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"}
+    a, b = files(before), files(after)
+    return sorted(rel for rel in a.keys() | b.keys()
+                  if rel not in a or rel not in b or a[rel].read_bytes() != b[rel].read_bytes())
+
+
 def cmd_fix(args: argparse.Namespace) -> None:
+    import shutil
     repo = Path(args.repo).resolve()
     if not repo.is_dir():
         sys.exit(f"{repo} is not a directory")
     issue = Path(args.issue).read_text(encoding="utf-8") if os.path.isfile(args.issue) else args.issue
-    if args.in_place:
+    if args.workdir:
+        # Website mode: an untouched "before" copy and an "after" copy the AI edits. `bugsmith apply`
+        # later copies the changes into the real project only if those files were not edited meanwhile.
+        work = Path(args.workdir).resolve()
+        original, target = work / "before", work / "after"
+        shutil.copytree(repo, original, ignore=shutil.ignore_patterns(*FIX_IGNORE))
+        shutil.copytree(original, target)
+    elif args.in_place:
         target = repo
         original = Path("bugsmith_runs") / f"_original_{repo.name}_{time.strftime('%Y%m%d_%H%M%S')}"
         copy_repo(repo, original)
@@ -226,19 +249,61 @@ def cmd_fix(args: argparse.Namespace) -> None:
         original = repo
         print(f"Working on a copy: {target}  (use --in-place to edit the original)")
     model = _models(args.model)[0]
+    on_event = None
+    if args.json_events:
+        from . import evaluate
+        on_event = lambda event: evaluate.say("@@EVENT " + json.dumps({"job": "fix", **event}, default=str))  # noqa: E731
 
     class _T:  # minimal task stand-in for the client factory
         path = repo
-    solver = Solver(ClientFactory(model, _T(), _role_models(args)), _solve_config(args, args.strategy))
+    solver = Solver(ClientFactory(model, _T(), _role_models(args)), _solve_config(args, args.strategy), on_event=on_event)
     res = solver.solve(Workspace(target), issue, reset=lambda: reset_repo(original, target),
                        diff_fn=lambda: make_patch(original, target))
+    patch = make_patch(original, target)
+    files = _changed_files(original, target) if args.workdir else list(res.files_changed)
+    if args.result_json:
+        Path(args.result_json).write_text(json.dumps({
+            "accepted": res.accepted, "attempts": res.attempts_used, "steps": res.steps, "cost": res.cost,
+            "summary": res.summary, "error": res.error, "files": files, "patch": patch,
+        }, default=str), encoding="utf-8")
     print("\n" + "=" * 70)
     print(f"Self-check passed: {res.accepted}   attempts: {res.attempts_used}   steps: {res.steps}   cost: ${res.cost:.4f}")
-    print(f"Files changed: {', '.join(res.files_changed) or 'none'}")
+    print(f"Files changed: {', '.join(files) or 'none'}")
     print(f"Summary: {res.summary or res.error}")
-    patch = make_patch(original, target)
-    if patch:
+    if patch and not args.json_events:
         print("\n" + patch)
+
+
+def cmd_apply(args: argparse.Namespace) -> None:
+    """Copy a website fix into the real project (or undo it), refusing files edited since the fix started."""
+    work, repo = Path(args.workdir).resolve(), Path(args.repo).resolve()
+    before, after = work / "before", work / "after"
+    if not (before.is_dir() and after.is_dir() and repo.is_dir()):
+        print(json.dumps({"ok": False, "error": "missing_copy"}))
+        sys.exit(2)
+    src, expect = (before, after) if args.revert else (after, before)
+    files = _changed_files(before, after)
+    conflicts = []
+    for rel in files:
+        current, expected = repo / rel, expect / rel
+        if expected.exists() != current.exists() or (current.exists() and current.read_bytes() != expected.read_bytes()):
+            conflicts.append(rel)
+    if conflicts:
+        print(json.dumps({"ok": False, "error": "changed_since", "files": conflicts}))
+        sys.exit(2)
+    for rel in files:
+        dest, new = repo / rel, src / rel
+        if new.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(new.read_bytes())
+        elif dest.exists():
+            dest.unlink()
+    marker = work / "applied"
+    if args.revert:
+        marker.unlink(missing_ok=True)
+    else:
+        marker.write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+    print(json.dumps({"ok": True, "files": files, "reverted": bool(args.revert)}))
 
 
 def cmd_report(args: argparse.Namespace) -> None:
@@ -406,8 +471,17 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--model")
     f.add_argument("--strategy", default="solo", choices=STRATEGIES)
     f.add_argument("--in-place", action="store_true")
+    f.add_argument("--workdir", help="(website) keep before/after copies here so the fix can be applied or undone later")
+    f.add_argument("--result-json", help="(website) write the outcome, changed files and patch to this file")
+    f.add_argument("--json-events", action="store_true", help="(website) print one @@EVENT JSON line per agent step")
     _common(f)
     f.set_defaults(func=cmd_fix)
+
+    ap = sub.add_parser("apply", help="(website) copy a fix made with --workdir into the project, or undo it")
+    ap.add_argument("--workdir", required=True)
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--revert", action="store_true")
+    ap.set_defaults(func=cmd_apply)
 
     r = sub.add_parser("report", help="rebuild report.html / leaderboard.md for a run")
     r.add_argument("run")

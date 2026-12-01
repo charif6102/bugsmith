@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useI18n, type Key } from "@/i18n";
-import { ApiError } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { emailOk, passwordOk, passwordScore, useAuth } from "./auth";
 
@@ -42,13 +42,6 @@ function Strength({ password }: { password: string }) {
       {password && <p className="text-xs text-muted-foreground">{t("auth.strength", { level: t(`auth.${level}` as Key) })}</p>}
     </div>
   );
-}
-
-function errorText(e: unknown, t: (k: Key, v?: Record<string, string | number>) => string) {
-  const code = e instanceof ApiError ? e.code : "network";
-  const key = `err.${code}` as Key;
-  const s = t(key);
-  return s === key ? t("err.generic", { code }) : s;
 }
 
 export function AuthPage({ onDone, starting = false }: { onDone: () => void; starting?: boolean }) {

@@ -12,7 +12,9 @@ import { OutcomeBadge } from "@/components/outcome";
 import { PageHead } from "./page-head";
 import { useI18n, type Key } from "@/i18n";
 import { useAuth } from "@/auth/auth";
-import { ApiError, startRun } from "@/lib/api";
+import { startRun } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { isPaidModel, usePlans } from "@/lib/plans";
 import { ROLE_STYLE, agentName, describeStep, roleKey, taskTitle } from "@/lib/format";
 import type { LiveEvent, Outcome, Overview } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -31,6 +33,7 @@ export function RunPage({ ov, mode, starting }: { ov: Overview; mode: "live" | "
   const [error, setError] = React.useState("");
   const es = React.useRef<EventSource | null>(null);
   React.useEffect(() => () => es.current?.close(), []);
+  const plans = usePlans();
 
   const head = <PageHead title={t("run.title")} lede={t("run.lede")} />;
   const url = "http://127.0.0.1:4280";
@@ -59,6 +62,8 @@ export function RunPage({ ov, mode, starting }: { ov: Overview; mode: "live" | "
       </CardContent>
     </Card></div>);
 
+  const paid = models.split(",").map((m) => m.trim()).filter((m) => m && isPaidModel(m)).length;
+  const cost = paid * picked.length * ((plans?.costPerAttempt.solo ?? 1) + (team ? plans?.costPerAttempt.team ?? 3 : 0));
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
   async function go(e: React.FormEvent) {
@@ -68,12 +73,14 @@ export function RunPage({ ov, mode, starting }: { ov: Overview; mode: "live" | "
       const r = await startRun({ models, strategies: team ? ["solo", "team"] : ["solo"], tasks: picked, workers: 2 });
       setRun(r); setStatus("running");
       toast.success(t("run.started"));
+      auth.refresh();
       es.current?.close();
       const source = new EventSource(`api/runs/${r.id}/events`);
       es.current = source;
       source.onmessage = (m) => {
         const ev: LiveEvent = JSON.parse(m.data);
         if (ev.type.startsWith("run_")) {
+          auth.refresh();
           setStatus(ev.type === "run_finished" && !ev.error ? "finished" : "failed");
           if (ev.error) setError(ev.error);
           source.close();
@@ -93,9 +100,7 @@ export function RunPage({ ov, mode, starting }: { ov: Overview; mode: "live" | "
       };
       source.onerror = () => { if (source.readyState === EventSource.CLOSED) setStatus((s) => (s === "running" ? "failed" : s)); };
     } catch (err) {
-      const code = err instanceof ApiError ? err.code : "network";
-      const k = `err.${code}` as Key;
-      setError(t(k) === k ? t("err.generic", { code }) : t(k));
+      setError(errorText(err, t));
     }
   }
 
@@ -130,6 +135,10 @@ export function RunPage({ ov, mode, starting }: { ov: Overview; mode: "live" | "
                   ))}
                 </div>
               </fieldset>
+              <div className="rounded-2xl bg-muted/60 px-4 py-3 text-sm">
+                {cost === 0 ? t("fix.costFree") : t("run.cost", { cost, credits: auth.user.credits })}
+                {cost > auth.user.credits && <> <a href="#/pricing" className="font-medium underline underline-offset-4">{t("fix.getCredits")}</a></>}
+              </div>
               <Button type="submit" size="lg" disabled={status === "running" || !picked.length || !models.trim()}>
                 {status === "running" ? <Loader2 className="animate-spin" /> : <Play />}
                 {status === "running" ? t("run.running") : t("run.start")}
