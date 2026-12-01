@@ -9,6 +9,8 @@ if not exist web2\dist\index.html goto build
 rem A fresh shared secret for each start: only the gateway can ask Spring Boot to refund credits
 for /f %%T in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"') do set "BUGSMITH_INTERNAL_TOKEN=%%T"
 if not exist database.properties goto nodb
+rem Bugsmith's Docker database (setup_database_docker.bat) does not always start with Windows
+docker start bugsmith-db >nul 2>nul
 where mvn >nul 2>nul || goto nomaven
 where java >nul 2>nul || goto nomaven
 rem JAVA_HOME is often stale after a Java upgrade: fall back to the java.exe on PATH
@@ -25,7 +27,7 @@ echo [bugsmith] Starting the Spring Boot analytics service in a new window (firs
 start "Bugsmith analytics (Spring Boot)" /d "%~dp0analytics" cmd /k mvn spring-boot:run
 goto gateway
 :nodb
-echo [bugsmith] Accounts, plans and credits need PostgreSQL. Run setup_database.bat once, then start this again.
+echo [bugsmith] Accounts, plans and credits need PostgreSQL. Run setup_database_docker.bat (or setup_database.bat) once, then start this again.
 echo [bugsmith] Until then the site works without accounts (replays and results only).
 goto gateway
 :nomaven

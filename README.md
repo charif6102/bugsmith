@@ -74,13 +74,14 @@ site that can be hosted on GitHub Pages.
 
 ### Run the website
 
-Accounts, plans and credits need PostgreSQL 14 or newer. On Windows, run `setup_database.bat` once: it creates a
+Accounts, plans and credits need PostgreSQL 14 or newer. The easiest way on Windows is `setup_database_docker.bat`: with Docker Desktop running, it starts Bugsmith's own PostgreSQL in a container on port 5433 and saves a generated password, so there is nothing to type. With an installed PostgreSQL, run `setup_database.bat` once instead: it creates a
 `bugsmith` database and user and writes `database.properties` (never committed). You type the password of
 PostgreSQL's admin user yourself. On other systems, create the database yourself, then set `DB_URL`, `DB_USER` and
 `DB_PASSWORD`. The tables are created on first start by Flyway migrations.
 
 ```bash
-setup_database.bat                 # Windows, once: creates the PostgreSQL database
+setup_database_docker.bat          # Windows, once: PostgreSQL in Docker, no password to type
+setup_database.bat                 # or, with an installed PostgreSQL: creates the database
 start_web.bat                      # Windows: builds if needed, starts both services, opens http://127.0.0.1:4280
 stop_web.bat                       # stops them
 
