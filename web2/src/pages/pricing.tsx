@@ -12,12 +12,14 @@ import { useI18n, type Key } from "@/i18n";
 import { cancelUpgrade, loadAccount, requestUpgrade } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import { priceText, usePlans } from "@/lib/plans";
+import { usePricing } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 export function PricingPage() {
   const { t, lang, num } = useI18n();
   const auth = useAuth();
   const data = usePlans();
+  const pricing = usePricing();
   const [pending, setPending] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
@@ -86,6 +88,26 @@ export function PricingPage() {
           <p className="mt-4 text-sm text-muted-foreground">{t("plans.paymentNote")}</p>
 
           <Card className="mt-10 gap-3">
+            <CardHeader><CardTitle>{t("plans.sizeTitle")}</CardTitle><CardDescription>{t("plans.sizeLede")}</CardDescription></CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader><TableRow className="hover:bg-transparent">
+                  <TableHead>{t("plans.sizeCol")}</TableHead><TableHead className="text-right">{t("plans.soloCol")}</TableHead><TableHead className="text-right">{t("plans.teamCol")}</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>
+                  {pricing.sizeTiers.map((tier, i) => (
+                    <TableRow key={i}>
+                      <TableCell className="py-3">{tier.upTo != null ? t("plans.sizeUpTo", { n: num(tier.upTo) }) : t("plans.sizeMore", { n: num(pricing.sizeTiers[i - 1]?.upTo ?? 0) })}</TableCell>
+                      <TableCell className="py-3 text-right font-medium tabular-nums">{t("plans.nCredits", { n: tier.units * pricing.perAttempt.solo })}</TableCell>
+                      <TableCell className="py-3 text-right tabular-nums text-muted-foreground">{t("plans.nCredits", { n: tier.units * pricing.perAttempt.team })}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+
+          <Card className="mt-6 gap-3">
             <CardHeader><CardTitle>{t("plans.costTitle")}</CardTitle><CardDescription>{t("plans.costLede")}</CardDescription></CardHeader>
             <CardContent>
               <Table>

@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkUpload, runCost } from "../server.mjs";
+import { checkUpload, fixCost, pyLines, runCost } from "../server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -93,6 +93,17 @@ test("cost: credits per attempt, free test models cost nothing", () => {
   assert.equal(runCost({ models: ["nim:auto"], strategies: ["solo"], tasks: [] }, 15), 15);
 });
 
+test("fix price grows with the size of the code", () => {
+  const file = (n) => [{ path: "a.py", content: "x = 1\n\n".repeat(n) }, { path: "notes.txt", content: "a\n".repeat(5000) }];
+  assert.equal(pyLines(file(13)), 13); // blank lines and non-Python files do not count
+  assert.equal(fixCost("nim:auto", "solo", pyLines(file(13))), 1);
+  assert.equal(fixCost("nim:auto", "solo", pyLines(file(566))), 2);
+  assert.equal(fixCost("nim:auto", "solo", 2500), 3);
+  assert.equal(fixCost("nim:auto", "team", 566), 6);
+  assert.equal(fixCost("nim:auto", "solo", 50000), 8);
+  assert.equal(fixCost("ollama/qwen2.5-coder:7b", "team", 50000), 0);
+});
+
 test("uploads: safe relative paths, Python required, size limits", () => {
   const code = (files) => { try { checkUpload(files); return "ok"; } catch (e) { return e.message; } };
   assert.equal(code([{ path: "app/main.py", content: "print(1)\n" }]), "ok");
@@ -145,6 +156,30 @@ test("fix my code: charges, fixes uploaded code, returns old and new files, priv
   assert.equal(list.fixes[0].name, "rate limiter");
   assert.equal((await (await call(base, "/api/fix", { cookie: "bob" })).json()).fixes.length, 0);
   assert.equal(state.charges.length, 1);
+
+  // follow-up: starts from the fixed code, shows only its own change, and the whole conversation on request
+  assert.equal((await call(base, `/api/fix/${id}/continue`, { cookie: "bob", method: "POST", body: { message: "also add a docstring" } })).status, 404);
+  const next = await call(base, `/api/fix/${id}/continue`, { method: "POST", body: { message: "Thanks, now keep it as it is.", model: "mock/noop" } });
+  assert.equal(next.status, 200);
+  const child = await next.json();
+  assert.equal(child.parent, id);
+  assert.equal(child.root, id);
+  assert.equal((await waitFor(base, child.id)).at(-1).type, "run_finished");
+  const whole = (await (await call(base, `/api/fix/${child.id}/files?whole=1`)).json()).files;
+  assert.deepEqual(whole.map((f) => f.path), ["throttle/bucket.py"]); // first upload -> latest answer
+  assert.equal(whole[0].before, original);
+
+  const fb = await call(base, `/api/fix/${child.id}/feedback`, { method: "POST", body: { rating: "up" } });
+  assert.equal((await fb.json()).feedback.rating, "up");
+  assert.equal((await call(base, `/api/fix/${child.id}/feedback`, { method: "POST", body: { rating: "great" } })).status, 400);
+
+  // a restart of the website keeps the conversation
+  proc.kill();
+  const again = await startGateway({ ANALYTICS_URL: `http://127.0.0.1:${server.address().port}` });
+  t.after(() => again.proc.kill());
+  const kept = (await (await call(again.base, "/api/fix")).json()).fixes;
+  assert.deepEqual(kept.filter((f) => [id, child.id].includes(f.id)).map((f) => f.status), ["finished", "finished"]);
+  assert.equal(kept.find((f) => f.id === child.id).feedback.rating, "up");
 });
 
 test("credits: paid models are charged, too few credits or the wrong plan is refused", async (t) => {

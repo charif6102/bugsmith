@@ -143,6 +143,16 @@ const isPaidModel = (m) => !/^(mock|ollama)\//.test(String(m));
 const TASK_COUNT = (() => {
   try { return fs.readdirSync(path.join(ROOT, "benchmark", "tasks")).filter((d) => NAME.test(d)).length || 15; } catch { return 15; }
 })();
+// "Fix my code" is charged by the size of the code: the AI reads more, and works longer, on a big project.
+export const SIZE_TIERS = [
+  { upTo: 300, units: 1 }, { upTo: 1000, units: 2 }, { upTo: 3000, units: 3 }, { upTo: 10000, units: 5 }, { upTo: null, units: 8 },
+];
+const countLines = (text) => text.split("\n").reduce((n, l) => n + (l.trim() ? 1 : 0), 0);
+/** Non-blank lines of Python in uploaded files. */
+export const pyLines = (files) => files.reduce((n, f) => n + (f.path.endsWith(".py") ? countLines(f.content) : 0), 0);
+export const sizeUnits = (lines) => SIZE_TIERS.find((t) => t.upTo == null || lines <= t.upTo).units;
+export const fixCost = (model, strategy, lines) => (isPaidModel(model) ? (strategy === "team" ? COST_PER_ATTEMPT.team : COST_PER_ATTEMPT.solo) * sizeUnits(lines) : 0);
+
 export function runCost({ models, strategies, tasks }, taskCount = TASK_COUNT) {
   const perAttempt = strategies.reduce((sum, s) => sum + (COST_PER_ATTEMPT[s] ?? 1), 0);
   return models.filter(isPaidModel).length * (tasks.length || taskCount) * perAttempt;
@@ -285,6 +295,71 @@ export function checkUpload(files) {
 }
 
 const cleanName = (n) => String(n || "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60) || "my-code";
+const FIX_TIME_LIMIT = Number(process.env.BUGSMITH_FIX_TIME_LIMIT_MS || 10 * 60 * 1000);
+const newFixId = () => "fix_" + new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14) + "_" + Math.random().toString(36).slice(2, 6);
+
+/** Python lines of a folder on disk (a follow-up works on the previous version of the project). */
+function dirPyLines(dir) {
+  let n = 0;
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (FIX_IGNORE.has(e.name)) continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile() && e.name.endsWith(".py")) n += countLines(fs.readFileSync(p, "utf8"));
+    }
+  };
+  walk(dir);
+  return n;
+}
+
+/** Fixes survive a restart of the website: each job's details are kept next to its files. */
+function saveFix(job) {
+  const keep = { ...fixView(job), userId: job.userId, prompt: undefined };
+  try { fs.writeFileSync(path.join(FIX_DIR, job.id, "job.json"), JSON.stringify(keep), "utf8"); } catch { /* the folder may be gone */ }
+}
+function loadFixes() {
+  let dirs = [];
+  try { dirs = fs.readdirSync(FIX_DIR).filter((d) => d.startsWith("fix_")); } catch { return; }
+  for (const d of dirs) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(FIX_DIR, d, "job.json"), "utf8"));
+      if (j.status === "running") Object.assign(j, { status: "failed", error: "interrupted" }); // the website stopped mid-fix
+      fixes.set(j.id, { ...j, events: [], clients: new Set() });
+    } catch { /* not a finished job folder */ }
+  }
+}
+
+/** Runs the AI on work/project. Shared by a new fix and by a follow-up request. */
+async function launchFix(req, user, { name, issue, prompt, model, strategy, lines, fileCount, parent, prepare }) {
+  if ([...fixes.values()].some((f) => f.userId === user.id && f.status === "running")) throw fail("fix_in_progress", 409);
+  if ([...fixes.values()].filter((f) => f.status === "running").length >= 2) throw fail("server_busy", 429);
+  const id = newFixId();
+  const cost = fixCost(model, strategy, lines);
+  const c = await charge(req, { cost, kind: "FIX", description: `Fix my code: ${name}`, reference: id, team: strategy === "team", bugs: 1 });
+  if (!c.ok) throw fail(c.error, c.status);
+  const work = path.join(FIX_DIR, id);
+  const project = path.join(work, "project");
+  fs.mkdirSync(project, { recursive: true });
+  prepare(project);
+  fs.writeFileSync(path.join(work, "issue.md"), prompt, "utf8");
+  const result = path.join(work, "result.json");
+  const args = ["-m", "bugsmith", "fix", "--repo", project, "--issue", path.join(work, "issue.md"), "--model", model,
+    "--strategy", strategy, "--workdir", path.join(work, "copy"), "--result-json", result, "--json-events", "--fast", "--max-steps", "20"];
+  const job = { id, kind: "fix", userId: user.id, name, fileCount, lines, issue, model, strategy, charged: cost, result: null,
+    parent: parent?.id ?? null, root: parent ? parent.root || parent.id : id, feedback: null };
+  fixes.set(id, job);
+  spawnJob(job, args, async () => {
+    clearTimeout(job.timer);
+    try { job.result = JSON.parse(fs.readFileSync(result, "utf8")); } catch { job.result = null; }
+    const refunded = job.result ? 0 : await refund(id, job.charged); // stopped before working: give the credits back
+    saveFix(job);
+    return { result: job.result, refunded, ...(job.timedOut ? { error: "time_limit" } : {}) };
+  });
+  job.timer = setTimeout(() => { job.timedOut = true; job.proc?.kill(); }, FIX_TIME_LIMIT);
+  saveFix(job);
+  return { id, cost, credits: c.user?.credits, name, files: fileCount, lines, parent: job.parent, root: job.root };
+}
 
 async function startFix(req, body, user) {
   const issue = typeof body.issue === "string" ? body.issue.trim() : "";
@@ -293,47 +368,70 @@ async function startFix(req, body, user) {
   if (issue.length < 10 || issue.length > 8000) throw fail("issue_required", 400);
   if (!/^[A-Za-z0-9._:\/-]{3,120}$/.test(model)) throw fail("invalid_models", 400);
   const files = checkUpload(body.files);
-  const name = cleanName(body.name);
-  if ([...fixes.values()].some((f) => f.userId === user.id && f.status === "running")) throw fail("fix_in_progress", 409);
-  if ([...fixes.values()].filter((f) => f.status === "running").length >= 2) throw fail("server_busy", 429);
-  const id = "fix_" + new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14) + "_" + Math.random().toString(36).slice(2, 6);
-  const cost = isPaidModel(model) ? COST_PER_ATTEMPT[strategy] : 0;
-  const c = await charge(req, { cost, kind: "FIX", description: `Fix my code: ${name}`, reference: id,
-    team: strategy === "team", bugs: 1 });
-  if (!c.ok) throw fail(c.error, c.status);
-  const work = path.join(FIX_DIR, id);
-  const project = path.join(work, "project");
-  for (const f of files) {
-    const dest = path.join(project, ...f.path.split("/"));
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, f.content, "utf8");
-  }
-  fs.writeFileSync(path.join(work, "issue.md"), issue, "utf8");
-  const result = path.join(work, "result.json");
-  const args = ["-m", "bugsmith", "fix", "--repo", project, "--issue", path.join(work, "issue.md"), "--model", model,
-    "--strategy", strategy, "--workdir", path.join(work, "copy"), "--result-json", result, "--json-events", "--max-steps", "40"];
-  const job = { id, kind: "fix", userId: user.id, name, fileCount: files.length, issue, model, strategy, charged: cost, result: null };
-  fixes.set(id, job);
-  spawnJob(job, args, async () => {
-    try { job.result = JSON.parse(fs.readFileSync(result, "utf8")); } catch { job.result = null; }
-    const refunded = job.result ? 0 : await refund(id, job.charged); // crashed before working: give the credits back
-    return { result: job.result, refunded };
+  return launchFix(req, user, {
+    name: cleanName(body.name), issue, prompt: issue, model, strategy, lines: pyLines(files), fileCount: files.length,
+    prepare: (project) => {
+      for (const f of files) {
+        const dest = path.join(project, ...f.path.split("/"));
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, f.content, "utf8");
+      }
+    },
   });
-  return { id, cost, credits: c.user?.credits, name, files: files.length };
 }
 
-const fixView = (f) => ({ id: f.id, status: f.status, name: f.name, fileCount: f.fileCount, issue: f.issue, model: f.model,
-  strategy: f.strategy, startedAt: f.startedAt, result: f.result, charged: f.charged });
+/** The conversation so far, so a follow-up request is understood in context. */
+function chainOf(job) {
+  const chain = [];
+  for (let j = job; j; j = j.parent ? fixes.get(j.parent) : null) chain.unshift(j);
+  return chain;
+}
 
-/** The old and new text of every file the AI changed (null when the file did not exist on that side). */
-function fixFiles(job) {
-  const copy = path.join(FIX_DIR, job.id, "copy");
-  const read = (side, rel) => {
-    const p = path.join(copy, side, ...rel.split("/"));
-    if (!p.startsWith(path.join(copy, side) + path.sep)) return null;
+/** A follow-up: the AI starts from the code as the previous answer left it. */
+async function continueFix(req, parent, body, user) {
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  const model = String(body.model || parent.model).trim();
+  const strategy = body.strategy === "team" ? "team" : "solo";
+  if (message.length < 3 || message.length > 8000) throw fail("issue_required", 400);
+  if (!/^[A-Za-z0-9._:\/-]{3,120}$/.test(model)) throw fail("invalid_models", 400);
+  if (parent.status !== "finished" || !parent.result) throw fail("not_ready", 409);
+  const after = path.join(FIX_DIR, parent.id, "copy", "after");
+  if (!fs.existsSync(after)) throw fail("not_found", 404);
+  const earlier = chainOf(parent).slice(-3).map((j) => `- The user asked: ${j.issue}\n  You answered: ${j.result?.summary || "(no summary)"}`).join("\n");
+  const prompt = `This is a follow-up in a conversation about this project.\n<earlier>\n${earlier}\n</earlier>\n` +
+    `The code below already includes those changes.\n\nThe user's new request:\n${message}`;
+  return launchFix(req, user, {
+    name: parent.name, issue: message, prompt, model, strategy, lines: dirPyLines(after), fileCount: parent.fileCount, parent,
+    prepare: (project) => fs.cpSync(after, project, { recursive: true }),
+  });
+}
+
+function recordFeedback(job, body) {
+  const rating = body.rating === "up" || body.rating === "down" ? body.rating : null;
+  if (!rating) throw fail("invalid_feedback", 400);
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 2000) : "";
+  job.feedback = { rating, note, at: Date.now() };
+  saveFix(job);
+  fs.appendFileSync(path.join(FIX_DIR, "feedback.jsonl"), JSON.stringify({ id: job.id, userId: job.userId, model: job.model, ...job.feedback }) + "\n");
+  return { ok: true, feedback: job.feedback };
+}
+
+const fixView = (f) => ({ id: f.id, status: f.status, name: f.name, fileCount: f.fileCount, lines: f.lines, issue: f.issue,
+  model: f.model, strategy: f.strategy, startedAt: f.startedAt, result: f.result, charged: f.charged, parent: f.parent ?? null,
+  root: f.root ?? f.id, feedback: f.feedback ?? null, error: f.error ?? null });
+
+/** Old and new text of every changed file. With `whole`, across the whole conversation (first upload -> latest answer). */
+function fixFiles(job, whole = false) {
+  const chain = whole ? chainOf(job) : [job];
+  const read = (id, side, rel) => {
+    const base = path.join(FIX_DIR, id, "copy", side);
+    const p = path.join(base, ...rel.split("/"));
+    if (!p.startsWith(base + path.sep)) return null;
     try { return fs.readFileSync(p, "utf8"); } catch { return null; }
   };
-  return (job.result?.files || []).slice(0, 50).map((rel) => ({ path: rel, before: read("before", rel), after: read("after", rel) }));
+  const names = [...new Set(chain.flatMap((j) => j.result?.files || []))].slice(0, 50);
+  return names.map((rel) => ({ path: rel, before: read(chain[0].id, "before", rel), after: read(job.id, "after", rel) }))
+    .filter((f) => f.before !== f.after);
 }
 
 function stream(req, res, run) {
@@ -363,6 +461,7 @@ export async function handle(req, res) {
   const p = url.pathname;
   try {
     if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) return json(res, { error: "cross_origin" }, 403);
+    if (p === "/api/pricing") return json(res, { perAttempt: { solo: COST_PER_ATTEMPT.solo, team: COST_PER_ATTEMPT.team }, sizeTiers: SIZE_TIERS });
     if (p === "/api/health") {
       const a = await analytics("/api/analytics/health");
       return json(res, { gateway: true, analytics: !!a, python: PYTHON, sources: sources().map((s) => s.name), mode: "live" });
@@ -396,15 +495,17 @@ export async function handle(req, res) {
       const user = await currentUser(req);
       if (!user) return json(res, { error: "unauthorized" }, 401);
       if (p === "/api/fix" && req.method === "GET") {
-        return json(res, { limits: FIX_LIMITS, fixes: [...fixes.values()].filter((f) => f.userId === user.id).map(fixView).reverse().slice(0, 10) });
+        return json(res, { limits: FIX_LIMITS, fixes: [...fixes.values()].filter((f) => f.userId === user.id).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 60).map(fixView) });
       }
       if (p === "/api/fix" && req.method === "POST") return json(res, await startFix(req, await readBody(req, 3 * 1024 * 1024), user));
-      const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/files)?$/);
+      const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/files|\/continue|\/feedback)?$/);
       const job = m && fixes.get(m[1]);
       if (!job || job.userId !== user.id) return json(res, { error: "not_found" }, 404);
       if (!m[2] && req.method === "GET") return json(res, fixView(job));
       if (m[2] === "/events") return stream(req, res, job);
-      if (m[2] === "/files" && req.method === "GET") return json(res, { files: fixFiles(job) });
+      if (m[2] === "/files" && req.method === "GET") return json(res, { files: fixFiles(job, url.searchParams.get("whole") === "1") });
+      if (m[2] === "/continue" && req.method === "POST") return json(res, await continueFix(req, job, await readBody(req, 20_000), user));
+      if (m[2] === "/feedback" && req.method === "POST") return json(res, recordFeedback(job, await readBody(req, 5_000)));
     }
     // Live runs spend the project's API key: signed-in users only.
     if (p === "/api/runs" || p.startsWith("/api/runs/")) {
@@ -456,6 +557,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const r = buildStatic(process.argv[3]);
     console.log(`Static data written: ${r.runs} runs -> ${r.out}`);
   } else {
+    loadFixes();
     // If the port is taken by another program, try the next ones instead of failing.
     const server = http.createServer(handle);
     let port = PORT;
@@ -472,12 +574,24 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       const url = `http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${port}`;
       console.log(`Bugsmith web app: ${url}`);
       console.log(`Results: ${sources().map((s) => s.name).join(", ") || "(none yet)"} | analytics service: ${ANALYTICS_URL}`);
-      if (process.argv.includes("--open")) {
-        const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
-          : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-        spawn(opener[0], opener[1], { stdio: "ignore", detached: true }).unref();
-      }
+      if (process.argv.includes("--open")) openWhenReady(url);
     });
     server.listen(port, HOST);
   }
+}
+
+/** Opens the browser once accounts (Spring Boot) answer, so the first page shows sign-in right away. */
+async function openWhenReady(url) {
+  const started = Date.now();
+  let told = false;
+  // start_web.bat sets this only when it started Spring Boot; otherwise open at once
+  const wait = process.env.BUGSMITH_WAIT_ANALYTICS ? 90_000 : 0;
+  while (Date.now() - started < wait && !(await analytics("/api/analytics/health"))) {
+    if (!told) { console.log("Waiting for the accounts service (Spring Boot) to start..."); told = true; }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (told) console.log(`Ready after ${Math.round((Date.now() - started) / 1000)}s, opening the browser.`);
+  const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
+    : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  spawn(opener[0], opener[1], { stdio: "ignore", detached: true }).unref();
 }

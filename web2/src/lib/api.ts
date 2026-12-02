@@ -1,6 +1,6 @@
 // Talks to the Node.js gateway when it is running; otherwise reads the JSON baked into the static
 // build (GitHub Pages). Accounts and live runs exist only when the gateway (and Spring Boot) run.
-import type { Account, AdminUser, CompareResult, FixFile, FixJob, Overview, Plan, Run, RunDetail, UpgradeRow, User } from "./types";
+import type { Account, AdminUser, CompareResult, FixFile, FixJob, Pricing, Overview, Plan, Run, RunDetail, UpgradeRow, User } from "./types";
 
 export type Mode = "live" | "static";
 let mode: Mode | null = null;
@@ -99,6 +99,12 @@ export const adminDecide = (id: number, decision: "approve" | "reject") =>
 // ---- Fix my code
 export const listFixes = () => request<{ limits: { files: number; bytes: number; fileBytes: number }; fixes: FixJob[] }>("api/fix");
 export const startFix = (body: { name: string; files: { path: string; content: string }[]; issue: string; model: string; strategy: string }) =>
-  request<{ id: string; cost: number; credits?: number; name: string; files: number }>("api/fix", { method: "POST", body: JSON.stringify(body) });
+  request<StartedFix>("api/fix", { method: "POST", body: JSON.stringify(body) });
+type StartedFix = { id: string; cost: number; credits?: number; name: string; files: number; lines: number; parent: string | null; root: string };
+export const continueFix = (id: string, body: { message: string; model: string; strategy: string }) =>
+  request<StartedFix>(`api/fix/${id}/continue`, { method: "POST", body: JSON.stringify(body) });
+export const sendFeedback = (id: string, rating: "up" | "down", note = "") =>
+  request<{ ok: boolean }>(`api/fix/${id}/feedback`, { method: "POST", body: JSON.stringify({ rating, note }) });
+export const loadPricing = () => request<Pricing>("api/pricing");
 export const getFix = (id: string) => request<FixJob>(`api/fix/${id}`);
-export const getFixFiles = (id: string) => request<{ files: FixFile[] }>(`api/fix/${id}/files`);
+export const getFixFiles = (id: string, whole = false) => request<{ files: FixFile[] }>(`api/fix/${id}/files${whole ? "?whole=1" : ""}`);

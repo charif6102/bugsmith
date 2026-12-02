@@ -256,7 +256,14 @@ def cmd_fix(args: argparse.Namespace) -> None:
 
     class _T:  # minimal task stand-in for the client factory
         path = repo
-    solver = Solver(ClientFactory(model, _T(), _role_models(args)), _solve_config(args, args.strategy), on_event=on_event)
+    cfg = _solve_config(args, args.strategy)
+    if getattr(args, "fast", False):
+        # Website mode: the agent gets the project up front, so it needs far fewer round trips.
+        from .context import project_context
+        cfg.context = project_context(target, issue)
+        cfg.planner_steps, cfg.reviewer_steps, cfg.review_rounds = 8, 8, 1
+    started = time.time()
+    solver = Solver(ClientFactory(model, _T(), _role_models(args)), cfg, on_event=on_event)
     res = solver.solve(Workspace(target), issue, reset=lambda: reset_repo(original, target),
                        diff_fn=lambda: make_patch(original, target))
     patch = make_patch(original, target)
@@ -265,6 +272,7 @@ def cmd_fix(args: argparse.Namespace) -> None:
         Path(args.result_json).write_text(json.dumps({
             "accepted": res.accepted, "attempts": res.attempts_used, "steps": res.steps, "cost": res.cost,
             "summary": res.summary, "error": res.error, "files": files, "patch": patch,
+            "has_tests": res.has_tests, "tests_pass": res.tests_pass, "seconds": round(time.time() - started, 1),
         }, default=str), encoding="utf-8")
     print("\n" + "=" * 70)
     print(f"Self-check passed: {res.accepted}   attempts: {res.attempts_used}   steps: {res.steps}   cost: ${res.cost:.4f}")
@@ -474,6 +482,7 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--workdir", help="(website) keep before/after copies here so the fix can be applied or undone later")
     f.add_argument("--result-json", help="(website) write the outcome, changed files and patch to this file")
     f.add_argument("--json-events", action="store_true", help="(website) print one @@EVENT JSON line per agent step")
+    f.add_argument("--fast", action="store_true", help="(website) give the AI the project up front and use a lean prompt")
     _common(f)
     f.set_defaults(func=cmd_fix)
 

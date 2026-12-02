@@ -64,3 +64,24 @@ jobs:
           TEST_DB_USER: postgres
           TEST_DB_PASSWORD: postgres
         run: mvn -B test
+      - name: Start time of the packaged service (how long until sign-in works)
+        working-directory: analytics
+        env:
+          DB_URL: jdbc:postgresql://localhost:5432/bugsmith_test
+          DB_USER: postgres
+          DB_PASSWORD: postgres
+          BUGSMITH_LOG: /tmp/analytics.log
+        run: |
+          mvn -B -q -DskipTests package
+          for run in cold warm; do
+            start=$(date +%s%N)
+            java -XX:TieredStopAtLevel=1 -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=target/bugsmith.jsa -jar target/bugsmith-analytics.jar > /tmp/$run.out 2>&1 &
+            pid=$!
+            for i in $(seq 1 120); do
+              curl -sf -o /dev/null localhost:4290/api/billing/plans && break
+              sleep 0.25
+            done
+            curl -sf localhost:4290/api/billing/plans > /dev/null || { tail -40 /tmp/$run.out; exit 1; }
+            echo "$run start: ready for sign-in in $(( ($(date +%s%N) - start) / 1000000 )) ms"
+            kill $pid; wait $pid 2>/dev/null || true
+          done

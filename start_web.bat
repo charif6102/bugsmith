@@ -23,8 +23,25 @@ for /f "delims=" %%J in ('where java') do (
 for %%D in ("%JAVA_EXE%\..\..") do set "JAVA_HOME=%%~fD"
 echo [bugsmith] Using Java at %JAVA_HOME%
 :javaok
-echo [bugsmith] Starting the Spring Boot analytics service in a new window (first start downloads dependencies)...
-start "Bugsmith analytics (Spring Boot)" /d "%~dp0analytics" cmd /k mvn spring-boot:run
+rem Spring Boot runs from a packaged jar: "mvn spring-boot:run" recompiles at every start and is far slower.
+rem The jar is rebuilt only when the Java code or pom.xml changed since the last build.
+set "JAR=analytics\target\bugsmith-analytics.jar"
+powershell -NoProfile -Command "$j = Get-Item '%JAR%' -ErrorAction SilentlyContinue; $s = Get-ChildItem analytics\src,analytics\pom.xml -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if (-not $j -or $s.LastWriteTime -gt $j.LastWriteTime) { exit 1 }"
+if not errorlevel 1 goto jarok
+echo [bugsmith] Building the Spring Boot service (only after an update; about a minute)...
+pushd analytics
+call mvn -q -DskipTests package
+set "BUILD=%errorlevel%"
+popd
+if not "%BUILD%"=="0" goto buildjava
+:jarok
+echo [bugsmith] Starting the accounts service (Spring Boot) in a new window...
+rem Class-data sharing (Java 19+) makes later starts faster; older Java simply ignores these options.
+start "Bugsmith accounts (Spring Boot)" /d "%~dp0analytics" cmd /k ""%JAVA_HOME%\bin\java.exe" -XX:TieredStopAtLevel=1 -XX:+IgnoreUnrecognizedVMOptions -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=target\bugsmith.jsa -jar target\bugsmith-analytics.jar"
+set "BUGSMITH_WAIT_ANALYTICS=1"
+goto gateway
+:buildjava
+echo [bugsmith] The Spring Boot build failed (see above): accounts are off for now.
 goto gateway
 :nodb
 echo [bugsmith] Accounts, plans and credits need PostgreSQL. Run setup_database_docker.bat (or setup_database.bat) once, then start this again.
@@ -34,7 +51,7 @@ goto gateway
 echo [bugsmith] Maven or Java not found: accounts are off and the site uses the Node.js analytics instead.
 :gateway
 set "PYTHON=%PY%"
-echo [bugsmith] Starting the website. Your browser opens by itself; close this window to stop it.
+echo [bugsmith] Starting the website. Your browser opens as soon as sign-in is ready; close this window to stop it.
 node gateway\server.mjs --open
 pause
 exit /b 0

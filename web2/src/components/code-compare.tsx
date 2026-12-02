@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronsUpDown, Copy, Download, FileCode2 } from "lucide-react";
+import { Check, ChevronsUpDown, Copy, Download, FileCode2, FoldVertical, UnfoldVertical } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
@@ -47,11 +47,13 @@ export function CodeCompare({ path, before, after }: { path: string; before: str
   const blocks = React.useMemo(() => collapse(rows), [rows]);
   const { added, removed } = countChanges(rows);
   const [open, setOpen] = React.useState<Set<number>>(new Set());
+  const [whole, setWhole] = React.useState(false);
+  const hasGaps = blocks.some((b) => b.kind === "gap");
   const [copied, setCopied] = React.useState(false);
   const name = path.split("/").pop() || path;
 
   const visible = (fn: (r: Row, key: string) => React.ReactNode) => blocks.map((b, bi) =>
-    b.kind === "gap" && !open.has(bi)
+    b.kind === "gap" && !whole && !open.has(bi)
       ? <Gap key={bi} count={b.rows.length} onOpen={() => setOpen((s) => new Set(s).add(bi))} />
       : b.rows.map((r, ri) => fn(r, `${bi}-${ri}`)));
 
@@ -72,7 +74,9 @@ export function CodeCompare({ path, before, after }: { path: string; before: str
           <span className="shrink-0 font-mono text-xs"><span className="text-wrong">−{removed}</span> <span className="text-pass">+{added}</span></span>
         </div>
         {after != null && (
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
+            {hasGaps && <Button size="sm" variant="outline" onClick={() => setWhole((w) => !w)} aria-pressed={whole}>
+              {whole ? <FoldVertical /> : <UnfoldVertical />} {whole ? t("compare.changesOnly") : t("compare.wholeFile")}</Button>}
             <Button size="sm" variant="outline" onClick={copy}>{copied ? <Check /> : <Copy />} {copied ? t("compare.copied") : t("compare.copy")}</Button>
             <Button size="sm" variant="outline" onClick={() => download(name, new Blob([after], { type: "text/plain" }))}><Download /> {t("compare.download")}</Button>
           </div>
@@ -82,7 +86,7 @@ export function CodeCompare({ path, before, after }: { path: string; before: str
       {after == null && <p className="border-b bg-wrong/10 px-4 py-2 text-sm">{t("compare.deletedFile")}</p>}
 
       {/* wide screens: two columns */}
-      <div className="hidden max-h-[38rem] overflow-auto font-mono text-[13px] leading-6 md:block">
+      <div className="hidden max-h-[44rem] overflow-auto font-mono text-[13px] leading-6 md:block">
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
           <div className="sticky top-0 z-10 col-span-2 border-b bg-card/95 px-3 py-1.5 font-sans text-xs font-medium text-muted-foreground backdrop-blur">{t("compare.before")}</div>
           <div className="sticky top-0 z-10 col-span-2 border-b border-l bg-card/95 px-3 py-1.5 font-sans text-xs font-medium text-muted-foreground backdrop-blur">{t("compare.after")}</div>

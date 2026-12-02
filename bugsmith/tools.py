@@ -57,6 +57,16 @@ def run_unittest(root: Path, start_dir: str, timeout: int = 60, pattern: str = "
     return proc.returncode == 0, output
 
 
+def find_tests(root: Path) -> str | None:
+    """Where unittest should look: ``tests/`` when it exists, else the project root if it has test files."""
+    if (root / "tests").is_dir():
+        return "tests"
+    for f in root.rglob("test*.py"):
+        if not any(part in IGNORED_DIRS or part in {"venv", ".venv", "env", "node_modules"} for part in f.relative_to(root).parts):
+            return "."
+    return None
+
+
 class Workspace:
     def __init__(self, root: str | Path, test_timeout: int = 60):
         self.root = Path(root).resolve()
@@ -155,9 +165,10 @@ class Workspace:
         return f"Wrote {self._rel(p)} ({len(content.splitlines())} lines)."
 
     def run_tests(self) -> str:
-        if not (self.root / "tests").is_dir():
-            return "No tests/ directory in this repo."
-        passed, output = run_unittest(self.root, "tests", self.test_timeout)
+        start = find_tests(self.root)
+        if start is None:
+            return "This project has no tests (no tests/ folder or test*.py files). Check your change with run_python."
+        passed, output = run_unittest(self.root, start, self.test_timeout)
         status = "ALL TESTS PASSED" if passed else "TESTS FAILED"
         return f"{status}\n{truncate(output)}"
 
