@@ -296,6 +296,8 @@ export function checkUpload(files) {
 
 const cleanName = (n) => String(n || "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60) || "my-code";
 const FIX_TIME_LIMIT = Number(process.env.BUGSMITH_FIX_TIME_LIMIT_MS || 10 * 60 * 1000);
+/** A fix belongs to one account: same id and same email (ids can be reused if the database is ever recreated). */
+const owns = (user, f) => f.userId === user.id && f.userEmail === user.email;
 const newFixId = () => "fix_" + new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14) + "_" + Math.random().toString(36).slice(2, 6);
 
 /** Python lines of a folder on disk (a follow-up works on the previous version of the project). */
@@ -315,7 +317,7 @@ function dirPyLines(dir) {
 
 /** Fixes survive a restart of the website: each job's details are kept next to its files. */
 function saveFix(job) {
-  const keep = { ...fixView(job), userId: job.userId, prompt: undefined };
+  const keep = { ...fixView(job), userId: job.userId, userEmail: job.userEmail };
   try { fs.writeFileSync(path.join(FIX_DIR, job.id, "job.json"), JSON.stringify(keep), "utf8"); } catch { /* the folder may be gone */ }
 }
 function loadFixes() {
@@ -332,7 +334,7 @@ function loadFixes() {
 
 /** Runs the AI on work/project. Shared by a new fix and by a follow-up request. */
 async function launchFix(req, user, { name, issue, prompt, model, strategy, lines, fileCount, parent, prepare }) {
-  if ([...fixes.values()].some((f) => f.userId === user.id && f.status === "running")) throw fail("fix_in_progress", 409);
+  if ([...fixes.values()].some((f) => owns(user, f) && f.status === "running")) throw fail("fix_in_progress", 409);
   if ([...fixes.values()].filter((f) => f.status === "running").length >= 2) throw fail("server_busy", 429);
   const id = newFixId();
   const cost = fixCost(model, strategy, lines);
@@ -346,7 +348,7 @@ async function launchFix(req, user, { name, issue, prompt, model, strategy, line
   const result = path.join(work, "result.json");
   const args = ["-m", "bugsmith", "fix", "--repo", project, "--issue", path.join(work, "issue.md"), "--model", model,
     "--strategy", strategy, "--workdir", path.join(work, "copy"), "--result-json", result, "--json-events", "--fast", "--max-steps", "20"];
-  const job = { id, kind: "fix", userId: user.id, name, fileCount, lines, issue, model, strategy, charged: cost, result: null,
+  const job = { id, kind: "fix", userId: user.id, userEmail: user.email, name, fileCount, lines, issue, model, strategy, charged: cost, result: null,
     parent: parent?.id ?? null, root: parent ? parent.root || parent.id : id, feedback: null };
   fixes.set(id, job);
   spawnJob(job, args, async () => {
@@ -495,12 +497,12 @@ export async function handle(req, res) {
       const user = await currentUser(req);
       if (!user) return json(res, { error: "unauthorized" }, 401);
       if (p === "/api/fix" && req.method === "GET") {
-        return json(res, { limits: FIX_LIMITS, fixes: [...fixes.values()].filter((f) => f.userId === user.id).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 60).map(fixView) });
+        return json(res, { limits: FIX_LIMITS, fixes: [...fixes.values()].filter((f) => owns(user, f)).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 60).map(fixView) });
       }
       if (p === "/api/fix" && req.method === "POST") return json(res, await startFix(req, await readBody(req, 3 * 1024 * 1024), user));
       const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/files|\/continue|\/feedback)?$/);
       const job = m && fixes.get(m[1]);
-      if (!job || job.userId !== user.id) return json(res, { error: "not_found" }, 404);
+      if (!job || !owns(user, job)) return json(res, { error: "not_found" }, 404);
       if (!m[2] && req.method === "GET") return json(res, fixView(job));
       if (m[2] === "/events") return stream(req, res, job);
       if (m[2] === "/files" && req.method === "GET") return json(res, { files: fixFiles(job, url.searchParams.get("whole") === "1") });

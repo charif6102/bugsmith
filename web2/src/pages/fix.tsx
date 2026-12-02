@@ -187,8 +187,12 @@ function Answer({ job, files, live }: { job: FixJob; files?: FixFile[]; live?: L
         {r.files.length > 0 && <span className="text-sm text-muted-foreground">{t("fix.meta", { files: r.files.length, steps: r.steps })}</span>}
         {r.seconds != null && <span className="text-sm text-muted-foreground">{t("fix.took", { s: Math.round(r.seconds) })}</span>}
       </div>
+      {r.finished === false && r.files.length > 0 && (
+        <Alert><Info /><AlertTitle>{t("fix.unfinishedTitle")}</AlertTitle><AlertDescription>{t("fix.unfinished")}</AlertDescription></Alert>
+      )}
       {r.has_tests === false && r.files.length > 0 && <p className="text-sm text-muted-foreground">{t("fix.notSureHint")}</p>}
-      {r.summary && <p className="max-w-3xl text-[15px] leading-relaxed whitespace-pre-line">{r.summary}</p>}
+      {r.summary ? <p className="max-w-3xl text-[15px] leading-relaxed whitespace-pre-line">{r.summary}</p>
+        : r.files.length > 0 && <p className="text-[15px] text-muted-foreground">{t("fix.noSummary")}</p>}
       {r.files.length === 0 ? <p className="text-muted-foreground">{t("fix.noChanges")}</p>
         : !files ? <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="size-4 animate-spin" /> {t("fix.filesLoading")}</p>
         : files.map((f) => <CodeCompare key={f.path} {...f} />)}
@@ -319,7 +323,10 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
   React.useEffect(() => () => es.current?.close(), []);
 
   const user = auth.user;
-  const refreshList = React.useCallback(() => listFixes().then((r) => { setLimits(r.limits); setHistory(r.fixes); }, () => {}), []);
+  const refreshList = React.useCallback(() => listFixes().then((r) => {
+    if (r.limits) setLimits(r.limits);
+    setHistory(r.fixes.map((j) => ({ ...j, root: j.root ?? j.id, parent: j.parent ?? null, feedback: j.feedback ?? null })));
+  }, () => {}), []);
   React.useEffect(() => { if (user) refreshList(); }, [user, refreshList]);
 
   const thread = React.useMemo(() => openRoot ? history.filter((j) => j.root === openRoot).sort((a, b) => a.startedAt - b.startedAt) : [], [history, openRoot]);
@@ -369,7 +376,7 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
 
   const added = (r: { id: string; cost: number; name: string; files: number; lines: number; parent: string | null; root: string }, text: string): FixJob => ({
     id: r.id, status: "running", name: r.name, fileCount: r.files, lines: r.lines, issue: text, model, strategy: team ? "team" : "solo",
-    startedAt: Date.now(), result: null, charged: r.cost, parent: r.parent, root: r.root, feedback: null,
+    startedAt: Date.now(), result: null, charged: r.cost, parent: r.parent ?? null, root: r.root ?? r.id, feedback: null,
   });
 
   function example() {
@@ -390,7 +397,7 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
       const r = await startFix({ name, files: chosen, issue: issue.trim(), model, strategy: team ? "team" : "solo" });
       toast.success(t("fix.started", { files: r.files }));
       setHistory((h) => [added(r, issue.trim()), ...h]);
-      setOpenRoot(r.root);
+      setOpenRoot(r.root ?? r.id);
       window.scrollTo({ top: 0, behavior: "smooth" });
       auth.refresh();
     } catch (err) {

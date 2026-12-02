@@ -2,6 +2,8 @@
 rem Starts the Bugsmith website: Node.js gateway on http://127.0.0.1:4280,
 rem plus the Spring Boot service (accounts, plans, credits in PostgreSQL) when Maven, Java and the database are set up.
 cd /d "%~dp0"
+rem Stop an older Bugsmith still running (ports 4280-4290), so the new version takes its place
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr /R /C:":428[0-9] .*LISTENING" /C:":4290 .*LISTENING"') do taskkill /PID %%p /F >nul 2>nul
 call scripts\_findpython.bat || exit /b 1
 where node >nul 2>nul || goto nonode
 if not exist web2\dist\index.html goto build

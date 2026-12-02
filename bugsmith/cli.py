@@ -272,7 +272,7 @@ def cmd_fix(args: argparse.Namespace) -> None:
         Path(args.result_json).write_text(json.dumps({
             "accepted": res.accepted, "attempts": res.attempts_used, "steps": res.steps, "cost": res.cost,
             "summary": res.summary, "error": res.error, "files": files, "patch": patch,
-            "has_tests": res.has_tests, "tests_pass": res.tests_pass, "seconds": round(time.time() - started, 1),
+            "has_tests": res.has_tests, "tests_pass": res.tests_pass, "finished": res.finished, "seconds": round(time.time() - started, 1),
         }, default=str), encoding="utf-8")
     print("\n" + "=" * 70)
     print(f"Self-check passed: {res.accepted}   attempts: {res.attempts_used}   steps: {res.steps}   cost: ${res.cost:.4f}")

@@ -49,7 +49,7 @@ export interface AdminUser {
   createdAt: string; lastLoginAt: string | null; locked: boolean; spentThisPeriod: number;
 }
 export interface UpgradeRow { id: number; userId: number; userName: string; userEmail: string; currentPlan: string; requestedPlan: string; createdAt: string }
-export interface FixResult { accepted: boolean; attempts: number; steps: number; cost: number; summary: string; error: string; files: string[]; patch: string; has_tests?: boolean; tests_pass?: boolean; seconds?: number }
+export interface FixResult { accepted: boolean; attempts: number; steps: number; cost: number; summary: string; error: string; files: string[]; patch: string; has_tests?: boolean; tests_pass?: boolean; finished?: boolean; seconds?: number }
 export interface FixJob {
   id: string; status: "running" | "finished" | "failed"; name: string; fileCount: number; lines?: number; issue: string; model: string; strategy: string;
   startedAt: number; result: FixResult | null; charged: number; parent: string | null; root: string;
