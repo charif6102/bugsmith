@@ -23,10 +23,11 @@ catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 | **Compare.** Fix rates, hidden-test pass rates, how often each AI was right when it said "done", and a bug-by-bug head to head of any two AIs. | ![Results](docs/web-results.png) |
 | **Run it live.** Signed-in users choose models and bugs and watch every agent work in real time (Server-Sent Events). | ![Sign in](docs/web-login.png) |
 
-**Fix my code.** Give the AI a Python project folder on the computer running Bugsmith and describe the problem.
-The AI works on a copy and you watch every step live. Then you see the diff and either press **Apply to my files**
-or throw it away. You can undo an applied fix, and Bugsmith never overwrites a file you edited after the fix started.
-Only folders under `BUGSMITH_FIX_ROOTS` are allowed (by default, your home folder).
+**Fix my code.** Upload a Python project folder or a few files (drag and drop works), or paste code, then describe
+the problem. The AI fixes a copy on the Bugsmith server while you watch every step live. Then you see your old code
+and the fixed code side by side, removed lines in red and new lines in green, and download the fixed files (one file,
+or a .zip). Nothing on the user's computer is touched. Uploads are limited to 200 code and text files and 2 MB, and
+each fix is visible only to the person who started it.
 
 **Plans and credits.** Each account has a plan, and its credits refill every 30 days:
 
@@ -69,7 +70,7 @@ site that can be hosted on GitHub Pages.
 - Sign-in **rate-limited** (10 per minute per address); accounts **lock for 15 minutes** after 5 wrong passwords.
 - Live runs spend the owner's API key, so they need a signed-in user, and the gateway **fails closed** if the accounts service is down.
 - Credits can only be charged through the user's own session. Refunds need a secret shared by the gateway and Spring Boot, and a fresh secret is made at every start.
-- Each "Fix my code" job is visible only to the user who started it. Folders outside the allowed roots are refused.
+- Each "Fix my code" job is visible only to the user who started it. Uploaded file paths are checked (no `..`, no absolute paths, no hidden tool folders) before anything is written.
 - Strict **Content-Security-Policy** and security headers; the site loads no third-party scripts, fonts or trackers.
 
 ### Run the website

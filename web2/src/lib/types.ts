@@ -51,6 +51,7 @@ export interface AdminUser {
 export interface UpgradeRow { id: number; userId: number; userName: string; userEmail: string; currentPlan: string; requestedPlan: string; createdAt: string }
 export interface FixResult { accepted: boolean; attempts: number; steps: number; cost: number; summary: string; error: string; files: string[]; patch: string }
 export interface FixJob {
-  id: string; status: "running" | "finished" | "failed"; repo: string; issue: string; model: string; strategy: string;
-  startedAt: number; result: FixResult | null; applied: boolean; charged: number;
+  id: string; status: "running" | "finished" | "failed"; name: string; fileCount: number; issue: string; model: string; strategy: string;
+  startedAt: number; result: FixResult | null; charged: number;
 }
+export interface FixFile { path: string; before: string | null; after: string | null }

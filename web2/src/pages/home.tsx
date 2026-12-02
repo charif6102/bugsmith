@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowDown, ArrowRight, Eye, Microscope, Play, Scale, ShieldCheck, Sparkles, Bug, Wrench, FlaskConical } from "lucide-react";
+import { ArrowRight, Wand2, Eye, Microscope, Play, Scale, ShieldCheck, Sparkles, Bug, Wrench, FlaskConical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -152,7 +152,7 @@ export function HomePage({ ov, onOpen, mode }: { ov: Overview; onOpen: (c: strin
         <h1 className="text-4xl leading-[1.05] font-semibold tracking-tight text-balance sm:text-6xl">{t("home.title")}</h1>
         <p className="max-w-2xl text-lg leading-relaxed text-muted-foreground sm:text-xl">{t("home.lede")}</p>
         <div className="flex flex-wrap gap-3">
-          <Button size="lg" className="h-12 px-7 text-base" asChild><a href="#try" onClick={(e) => { e.preventDefault(); document.getElementById("try")?.scrollIntoView({ behavior: "smooth" }); }}><ArrowDown /> {t("home.ctaTry")}</a></Button>
+          <Button size="lg" className="h-12 px-7 text-base" asChild><a href="#/fix"><Wand2 /> {t("home.ctaTry")}</a></Button>
           <Button size="lg" variant="outline" className="h-12 px-7 text-base" asChild><a href="#/results">{t("home.ctaResults")} <ArrowRight /></a></Button>
         </div>
       </section>

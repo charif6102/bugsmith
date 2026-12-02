@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkProject, runCost } from "../server.mjs";
+import { checkUpload, runCost } from "../server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -69,13 +69,21 @@ async function waitFor(base, id, cookie = "ada") {
   return text.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
 }
 
-/** A small buggy project, plus a solution/ folder the offline test model copies in. */
-function sampleProject(rootDir) {
-  const project = path.join(rootDir, "my project");
+/** A small buggy project as the browser uploads it, plus a solution/ folder the offline test model copies in. */
+function sampleFiles() {
   const task = path.join(root, "benchmark", "tasks", "token_bucket");
-  fs.cpSync(path.join(task, "repo"), project, { recursive: true });
-  fs.cpSync(path.join(task, "solution"), path.join(project, "solution"), { recursive: true });
-  return project;
+  const out = [];
+  const walk = (dir, prefix) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === "__pycache__") continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p, prefix + e.name + "/");
+      else out.push({ path: prefix + e.name, content: fs.readFileSync(p, "utf8") });
+    }
+  };
+  walk(path.join(task, "repo"), "");
+  walk(path.join(task, "solution"), "solution/");
+  return out;
 }
 
 test("cost: credits per attempt, free test models cost nothing", () => {
@@ -85,69 +93,56 @@ test("cost: credits per attempt, free test models cost nothing", () => {
   assert.equal(runCost({ models: ["nim:auto"], strategies: ["solo"], tasks: [] }, 15), 15);
 });
 
-test("project folders: must exist, be allowed, hold Python and stay small", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bugsmith-roots-"));
-  const allowed = path.join(tmp, "allowed"), outside = path.join(tmp, "outside");
-  fs.mkdirSync(path.join(allowed, "app", "node_modules"), { recursive: true });
-  fs.mkdirSync(outside);
-  fs.writeFileSync(path.join(allowed, "app", "main.py"), "print(1)\n");
-  fs.writeFileSync(path.join(allowed, "app", "node_modules", "huge.js"), "x".repeat(10));
-  fs.writeFileSync(path.join(outside, "main.py"), "print(1)\n");
-  fs.mkdirSync(path.join(allowed, "docs"));
-  fs.writeFileSync(path.join(allowed, "docs", "readme.md"), "hi");
-  const roots = [fs.realpathSync(allowed)];
-  assert.equal(checkProject(path.join(allowed, "app"), roots).files, 1); // node_modules is skipped
-  const code = (fn) => { try { fn(); return "ok"; } catch (e) { return e.message; } };
-  assert.equal(code(() => checkProject(outside, roots)), "folder_not_allowed");
-  assert.equal(code(() => checkProject(path.join(allowed, "missing"), roots)), "folder_not_found");
-  assert.equal(code(() => checkProject("relative/path", roots)), "folder_invalid");
-  assert.equal(code(() => checkProject(path.join(allowed, "docs"), roots)), "no_python_files");
-  assert.equal(code(() => checkProject(path.join(allowed, "app", "..", "..", "outside"), roots)), "folder_not_allowed");
+test("uploads: safe relative paths, Python required, size limits", () => {
+  const code = (files) => { try { checkUpload(files); return "ok"; } catch (e) { return e.message; } };
+  assert.equal(code([{ path: "app/main.py", content: "print(1)\n" }]), "ok");
+  assert.deepEqual(checkUpload([{ path: ".\\app\\main.py", content: "x" }]).map((f) => f.path), ["app/main.py"]);
+  assert.equal(code([]), "no_files");
+  assert.equal(code([{ path: "notes.txt", content: "hi" }]), "no_python_files");
+  for (const bad of ["../evil.py", "/etc/passwd.py", "C:/x.py", "a//b.py", ".git/config.py", "venv/x.py", "a/./b.py"]) {
+    assert.equal(code([{ path: bad, content: "x" }]), "file_invalid", bad);
+  }
+  assert.equal(code([{ path: "a.py", content: "x" }, { path: "A.py", content: "y" }]), "file_invalid"); // duplicates
+  assert.equal(code([{ path: "a.py", content: "x".repeat(600 * 1024) }]), "file_too_large");
+  assert.equal(code(Array.from({ length: 201 }, (_, i) => ({ path: `f${i}.py`, content: "" }))), "project_too_large");
+  assert.equal(code([{ path: "a.py", content: 5 }]), "file_invalid");
 });
 
-test("fix my code: charges, runs on a copy, applies, undoes, and is private to its owner", async (t) => {
+test("fix my code: charges, fixes uploaded code, returns old and new files, private to its owner", async (t) => {
   const { server, state } = fakeSpring();
   server.listen(0);
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bugsmith-fix-")));
-  const project = sampleProject(tmp);
-  const { base, proc } = await startGateway({ ANALYTICS_URL: `http://127.0.0.1:${server.address().port}`, BUGSMITH_FIX_ROOTS: tmp,
+  const { base, proc } = await startGateway({ ANALYTICS_URL: `http://127.0.0.1:${server.address().port}`,
     BUGSMITH_INTERNAL_TOKEN: "secret-token" });
   t.after(() => { proc.kill(); server.close(); });
 
-  const original = fs.readFileSync(path.join(project, "throttle", "bucket.py"), "utf8");
+  const files = sampleFiles();
+  const original = files.find((f) => f.path === "throttle/bucket.py").content;
   assert.equal((await call(base, "/api/fix", { cookie: null, method: "POST", body: {} })).status, 401);
-  const bad = await call(base, "/api/fix", { method: "POST", body: { repo: os.homedir(), issue: "something is broken here", model: "mock/oracle" } });
-  assert.equal(bad.status, 403); // outside the allowed folders
+  const bad = await call(base, "/api/fix", { method: "POST", body: { files: [{ path: "../x.py", content: "" }], issue: "something is broken here", model: "mock/oracle" } });
+  assert.equal(bad.status, 400);
 
-  const r = await call(base, "/api/fix", { method: "POST", body: { repo: project, issue: "Bursts after a pause are far too large.", model: "mock/oracle" } });
+  const r = await call(base, "/api/fix", { method: "POST", body: { name: "rate limiter", files, issue: "Bursts after a pause are far too large.", model: "mock/oracle" } });
   assert.equal(r.status, 200);
-  const { id, cost } = await r.json();
+  const { id, cost, name } = await r.json();
   assert.equal(cost, 0); // the offline test model is free
+  assert.equal(name, "rate limiter");
   const events = await waitFor(base, id);
   const end = events.at(-1);
   if (end.type !== "run_finished") console.error("FIX FAILED:", end.error);
   assert.equal(end.type, "run_finished");
   assert.ok(end.result.files.includes("throttle/bucket.py"), JSON.stringify(end.result.files));
-  assert.match(end.result.patch, /bucket\.py/);
-  assert.equal(fs.readFileSync(path.join(project, "throttle", "bucket.py"), "utf8"), original); // nothing touched yet
+
+  const changed = (await (await call(base, `/api/fix/${id}/files`)).json()).files;
+  const bucket = changed.find((f) => f.path === "throttle/bucket.py");
+  assert.equal(bucket.before, original);
+  assert.notEqual(bucket.after, original);
+  assert.match(bucket.after, /min\(/);
 
   assert.equal((await call(base, `/api/fix/${id}`, { cookie: "bob" })).status, 404); // other users cannot see it
-  assert.equal((await call(base, `/api/fix/${id}/apply`, { cookie: "bob", method: "POST" })).status, 404);
-
-  const applied = await (await call(base, `/api/fix/${id}/apply`, { method: "POST" })).json();
-  assert.equal(applied.ok, true);
-  assert.notEqual(fs.readFileSync(path.join(project, "throttle", "bucket.py"), "utf8"), original);
-  const undone = await (await call(base, `/api/fix/${id}/revert`, { method: "POST" })).json();
-  assert.equal(undone.ok, true);
-  assert.equal(fs.readFileSync(path.join(project, "throttle", "bucket.py"), "utf8"), original);
-
-  fs.appendFileSync(path.join(project, "throttle", "bucket.py"), "# my own edit\n");
-  const conflict = await call(base, `/api/fix/${id}/apply`, { method: "POST" });
-  assert.equal(conflict.status, 409);
-  assert.equal((await conflict.json()).error, "changed_since");
-
+  assert.equal((await call(base, `/api/fix/${id}/files`, { cookie: "bob" })).status, 404);
   const list = await (await call(base, "/api/fix")).json();
   assert.equal(list.fixes[0].id, id);
+  assert.equal(list.fixes[0].name, "rate limiter");
   assert.equal((await (await call(base, "/api/fix", { cookie: "bob" })).json()).fixes.length, 0);
   assert.equal(state.charges.length, 1);
 });
@@ -155,12 +150,10 @@ test("fix my code: charges, runs on a copy, applies, undoes, and is private to i
 test("credits: paid models are charged, too few credits or the wrong plan is refused", async (t) => {
   const { server, state } = fakeSpring({ 1: 1, 2: 20 });
   server.listen(0);
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bugsmith-credits-")));
-  const project = sampleProject(tmp);
-  const { base, proc } = await startGateway({ ANALYTICS_URL: `http://127.0.0.1:${server.address().port}`, BUGSMITH_FIX_ROOTS: tmp });
+  const { base, proc } = await startGateway({ ANALYTICS_URL: `http://127.0.0.1:${server.address().port}` });
   t.after(() => { proc.kill(); server.close(); });
 
-  const team = await call(base, "/api/fix", { cookie: "bob", method: "POST", body: { repo: project, issue: "Bursts after a pause are too large.", model: "nim:auto", strategy: "team" } });
+  const team = await call(base, "/api/fix", { cookie: "bob", method: "POST", body: { files: sampleFiles(), issue: "Bursts after a pause are too large.", model: "nim:auto", strategy: "team" } });
   assert.equal(team.status, 403);
   assert.equal((await team.json()).error, "plan_required");
   const runs = await call(base, "/api/runs", { method: "POST", body: { models: "nim:auto", tasks: ["token_bucket", "lru_cache_recency"] } });

@@ -253,44 +253,38 @@ async function startRun(req, body, user) {
   return { id, total: run.total, cost, credits: c.user?.credits };
 }
 
-// ---- "Fix my code": the AI works on a copy of a folder on this computer; the user then applies or discards
+// ---- "Fix my code": the user uploads or pastes their code, the AI fixes a copy, the user downloads the result
 const FIX_DIR = path.join(ROOT, "fix_runs");
 const FIX_IGNORE = new Set(["__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", ".mypy_cache",
   ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "fix_runs", "bugsmith_runs"]);
-const realOr = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-export const fixRoots = () => (process.env.BUGSMITH_FIX_ROOTS || os.homedir()).split(path.delimiter).filter(Boolean).map(realOr);
-const inside = (child, parent) => {
-  const rel = path.relative(parent, child);
-  return rel === "" || (!!rel && !rel.startsWith("..") && !path.isAbsolute(rel));
-};
+export const FIX_LIMITS = { files: 200, bytes: 2 * 1024 * 1024, fileBytes: 500 * 1024 };
 
-/** Checks a project folder before any copy is made. Throws an error code the website translates. */
-export function checkProject(dir, roots = fixRoots()) {
-  if (typeof dir !== "string" || !dir.trim() || dir.length > 500 || !path.isAbsolute(dir.trim())) throw fail("folder_invalid", 400);
-  let real;
-  try { real = fs.realpathSync(dir.trim()); } catch { throw fail("folder_not_found", 400); }
-  if (!fs.statSync(real).isDirectory()) throw fail("folder_not_found", 400);
-  if (!roots.some((r) => inside(real, r))) throw fail("folder_not_allowed", 403);
-  if (inside(real, FIX_DIR) || real === path.parse(real).root) throw fail("folder_not_allowed", 403);
-  let files = 0, bytes = 0, python = 0;
-  const walk = (d) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      if (FIX_IGNORE.has(e.name) || e.name.endsWith(".egg-info")) continue;
-      const p = path.join(d, e.name);
-      if (e.isSymbolicLink()) continue;
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile()) {
-        files += 1;
-        bytes += fs.statSync(p).size;
-        if (e.name.endsWith(".py")) python += 1;
-        if (files > 3000 || bytes > 50 * 1024 * 1024) throw fail("project_too_large", 400);
-      }
-    }
-  };
-  walk(real);
+/** Checks uploaded files before anything is written. Returns clean relative paths; throws an error code the site translates. */
+export function checkUpload(files) {
+  if (!Array.isArray(files) || files.length === 0) throw fail("no_files", 400);
+  if (files.length > FIX_LIMITS.files) throw fail("project_too_large", 400);
+  const seen = new Set();
+  let bytes = 0, python = 0;
+  const out = files.map((f) => {
+    if (!f || typeof f.path !== "string" || typeof f.content !== "string") throw fail("file_invalid", 400);
+    const rel = f.path.replace(/\\/g, "/").replace(/^(\.\/)+/, "").trim();
+    const parts = rel.split("/");
+    if (!rel || rel.length > 200 || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || /[\0<>:"|?*]/.test(rel)
+      || parts.some((x) => !x || x === "." || x === ".." || FIX_IGNORE.has(x))) throw fail("file_invalid", 400);
+    if (seen.has(rel.toLowerCase())) throw fail("file_invalid", 400);
+    seen.add(rel.toLowerCase());
+    const size = Buffer.byteLength(f.content, "utf8");
+    if (size > FIX_LIMITS.fileBytes) throw fail("file_too_large", 400);
+    bytes += size;
+    if (bytes > FIX_LIMITS.bytes) throw fail("project_too_large", 400);
+    if (rel.endsWith(".py")) python += 1;
+    return { path: rel, content: f.content };
+  });
   if (!python) throw fail("no_python_files", 400);
-  return { path: real, files, bytes };
+  return out;
 }
+
+const cleanName = (n) => String(n || "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60) || "my-code";
 
 async function startFix(req, body, user) {
   const issue = typeof body.issue === "string" ? body.issue.trim() : "";
@@ -298,50 +292,48 @@ async function startFix(req, body, user) {
   const strategy = body.strategy === "team" ? "team" : "solo";
   if (issue.length < 10 || issue.length > 8000) throw fail("issue_required", 400);
   if (!/^[A-Za-z0-9._:\/-]{3,120}$/.test(model)) throw fail("invalid_models", 400);
-  const project = checkProject(body.repo);
+  const files = checkUpload(body.files);
+  const name = cleanName(body.name);
   if ([...fixes.values()].some((f) => f.userId === user.id && f.status === "running")) throw fail("fix_in_progress", 409);
   if ([...fixes.values()].filter((f) => f.status === "running").length >= 2) throw fail("server_busy", 429);
   const id = "fix_" + new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14) + "_" + Math.random().toString(36).slice(2, 6);
   const cost = isPaidModel(model) ? COST_PER_ATTEMPT[strategy] : 0;
-  const c = await charge(req, { cost, kind: "FIX", description: `Fix my code: ${path.basename(project.path)}`, reference: id,
+  const c = await charge(req, { cost, kind: "FIX", description: `Fix my code: ${name}`, reference: id,
     team: strategy === "team", bugs: 1 });
   if (!c.ok) throw fail(c.error, c.status);
   const work = path.join(FIX_DIR, id);
-  fs.mkdirSync(work, { recursive: true });
+  const project = path.join(work, "project");
+  for (const f of files) {
+    const dest = path.join(project, ...f.path.split("/"));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, f.content, "utf8");
+  }
   fs.writeFileSync(path.join(work, "issue.md"), issue, "utf8");
   const result = path.join(work, "result.json");
-  const args = ["-m", "bugsmith", "fix", "--repo", project.path, "--issue", path.join(work, "issue.md"), "--model", model,
+  const args = ["-m", "bugsmith", "fix", "--repo", project, "--issue", path.join(work, "issue.md"), "--model", model,
     "--strategy", strategy, "--workdir", path.join(work, "copy"), "--result-json", result, "--json-events", "--max-steps", "40"];
-  const job = { id, kind: "fix", userId: user.id, repo: project.path, issue, model, strategy, charged: cost, result: null, applied: false };
+  const job = { id, kind: "fix", userId: user.id, name, fileCount: files.length, issue, model, strategy, charged: cost, result: null };
   fixes.set(id, job);
   spawnJob(job, args, async () => {
     try { job.result = JSON.parse(fs.readFileSync(result, "utf8")); } catch { job.result = null; }
     const refunded = job.result ? 0 : await refund(id, job.charged); // crashed before working: give the credits back
     return { result: job.result, refunded };
   });
-  return { id, cost, credits: c.user?.credits, project: { path: project.path, files: project.files } };
+  return { id, cost, credits: c.user?.credits, name, files: files.length };
 }
 
-const fixView = (f) => ({ id: f.id, status: f.status, repo: f.repo, issue: f.issue, model: f.model, strategy: f.strategy,
-  startedAt: f.startedAt, result: f.result, applied: f.applied, charged: f.charged });
+const fixView = (f) => ({ id: f.id, status: f.status, name: f.name, fileCount: f.fileCount, issue: f.issue, model: f.model,
+  strategy: f.strategy, startedAt: f.startedAt, result: f.result, charged: f.charged });
 
-/** Copies the fix into the real project (or undoes it) through `bugsmith apply`, which refuses edited files. */
-function applyFix(job, revert) {
-  return new Promise((resolve) => {
-    const [cmd, ...pre] = /^py(\.exe)? -3$/i.test(PYTHON) ? PYTHON.split(" ") : [PYTHON];
-    const args = [...pre, "-m", "bugsmith", "apply", "--workdir", path.join(FIX_DIR, job.id, "copy"), "--repo", job.repo];
-    if (revert) args.push("--revert");
-    const p = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
-    let out = "";
-    p.stdout.on("data", (c) => (out += c));
-    p.on("close", () => {
-      let r;
-      try { r = JSON.parse(out.trim().split("\n").pop()); } catch { r = { ok: false, error: "apply_failed" }; }
-      if (r.ok) job.applied = !revert;
-      resolve(r);
-    });
-    p.on("error", () => resolve({ ok: false, error: "apply_failed" }));
-  });
+/** The old and new text of every file the AI changed (null when the file did not exist on that side). */
+function fixFiles(job) {
+  const copy = path.join(FIX_DIR, job.id, "copy");
+  const read = (side, rel) => {
+    const p = path.join(copy, side, ...rel.split("/"));
+    if (!p.startsWith(path.join(copy, side) + path.sep)) return null;
+    try { return fs.readFileSync(p, "utf8"); } catch { return null; }
+  };
+  return (job.result?.files || []).slice(0, 50).map((rel) => ({ path: rel, before: read("before", rel), after: read("after", rel) }));
 }
 
 function stream(req, res, run) {
@@ -404,19 +396,15 @@ export async function handle(req, res) {
       const user = await currentUser(req);
       if (!user) return json(res, { error: "unauthorized" }, 401);
       if (p === "/api/fix" && req.method === "GET") {
-        return json(res, { roots: fixRoots(), fixes: [...fixes.values()].filter((f) => f.userId === user.id).map(fixView).reverse().slice(0, 10) });
+        return json(res, { limits: FIX_LIMITS, fixes: [...fixes.values()].filter((f) => f.userId === user.id).map(fixView).reverse().slice(0, 10) });
       }
-      if (p === "/api/fix" && req.method === "POST") return json(res, await startFix(req, await readBody(req, 20_000), user));
-      const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/apply|\/revert)?$/);
+      if (p === "/api/fix" && req.method === "POST") return json(res, await startFix(req, await readBody(req, 3 * 1024 * 1024), user));
+      const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/files)?$/);
       const job = m && fixes.get(m[1]);
       if (!job || job.userId !== user.id) return json(res, { error: "not_found" }, 404);
       if (!m[2] && req.method === "GET") return json(res, fixView(job));
       if (m[2] === "/events") return stream(req, res, job);
-      if ((m[2] === "/apply" || m[2] === "/revert") && req.method === "POST") {
-        if (job.status !== "finished" || !job.result?.files?.length) return json(res, { error: "nothing_to_apply" }, 409);
-        const r = await applyFix(job, m[2] === "/revert");
-        return json(res, { ...r, applied: job.applied }, r.ok ? 200 : r.error === "changed_since" ? 409 : 500);
-      }
+      if (m[2] === "/files" && req.method === "GET") return json(res, { files: fixFiles(job) });
     }
     // Live runs spend the project's API key: signed-in users only.
     if (p === "/api/runs" || p.startsWith("/api/runs/")) {
