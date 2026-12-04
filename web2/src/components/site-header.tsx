@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Globe, LogOut, Menu, Moon, Sun, UserRound, Wrench, X } from "lucide-react";
+import { Coins, Globe, LogOut, Menu, Moon, ShieldCheck, Sparkles, Sun, UserRound, Wrench, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +11,7 @@ import { LANGS, useI18n, type Key, type Lang } from "@/i18n";
 import { useAuth } from "@/auth/auth";
 import { cn } from "@/lib/utils";
 
-export const NAV = ["home", "run", "results", "compare", "replays", "about"] as const;
+export const NAV = ["home", "fix", "run", "results", "compare", "replays", "pricing", "about"] as const;
 
 function useTheme(): [boolean, () => void] {
   const [dark, setDark] = React.useState(() => document.documentElement.classList.contains("dark"));
@@ -33,7 +33,7 @@ export function SiteHeader({ route, mode }: { route: string; mode: "live" | "sta
 
   const link = (r: string, mobile = false) => (
     <a key={r} href={`#/${r}`} aria-current={route === r ? "page" : undefined}
-      className={cn("rounded-full px-3 py-1.5 text-sm transition-colors hover:text-foreground",
+      className={cn("rounded-full px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors hover:text-foreground",
         route === r ? "bg-muted font-medium text-foreground" : "text-muted-foreground", mobile && "px-4 py-2.5 text-base")}>
       {t(`nav.${r}` as Key)}
     </a>
@@ -46,11 +46,11 @@ export function SiteHeader({ route, mode }: { route: string; mode: "live" | "sta
           <span className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Wrench className="size-4" /></span>
           Bugsmith
         </a>
-        <nav className="hidden items-center gap-0.5 lg:flex" aria-label="Main">{NAV.map((r) => link(r))}</nav>
+        <nav className="hidden items-center gap-0.5 xl:flex" aria-label="Main">{NAV.map((r) => link(r))}</nav>
         <div className="ml-auto flex items-center gap-1.5">
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className={cn("hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs sm:flex", mode === "live" ? "text-foreground" : "text-muted-foreground")}>
+              <span className={cn("hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap sm:flex xl:hidden 2xl:flex", mode === "live" ? "text-foreground" : "text-muted-foreground")}>
                 <span className={cn("size-1.5 rounded-full", mode === "live" ? "bg-pass" : "bg-none")} />
                 {mode === "live" ? t("mode.live") : t("mode.static")}
               </span>
@@ -76,6 +76,17 @@ export function SiteHeader({ route, mode }: { route: string; mode: "live" | "sta
             {dark ? <Sun /> : <Moon />}
           </Button>
 
+          {auth.user && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <a href="#/account" className={cn("flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums",
+                  auth.user.credits === 0 && "border-wrong/50 text-wrong")}>
+                  <Coins className="size-3.5" /> {auth.user.credits}
+                </a>
+              </TooltipTrigger>
+              <TooltipContent>{t("nav.creditsHint", { n: auth.user.credits, plan: t(`plan.${auth.user.plan}` as Key) })}</TooltipContent>
+            </Tooltip>
+          )}
           {auth.user ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -92,7 +103,10 @@ export function SiteHeader({ route, mode }: { route: string; mode: "live" | "sta
                   <span className="truncate text-xs font-normal text-muted-foreground">{auth.user.email}</span>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => { window.location.hash = "/run"; }}><Check /> {t("nav.run")}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { window.location.hash = "/account"; }}><Coins /> {t("nav.account")}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { window.location.hash = "/pricing"; }}><Sparkles /> {t("nav.pricing")}</DropdownMenuItem>
+                {auth.user.role === "ADMIN" && <DropdownMenuItem onSelect={() => { window.location.hash = "/admin"; }}><ShieldCheck /> {t("nav.admin")}</DropdownMenuItem>}
+                <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={async () => { await auth.signOut(); toast(t("auth.signedOut")); }}>
                   <LogOut className="text-destructive" /> {t("nav.signOut")}
                 </DropdownMenuItem>
@@ -102,12 +116,12 @@ export function SiteHeader({ route, mode }: { route: string; mode: "live" | "sta
             <Button size="sm" asChild><a href="#/login"><UserRound /> {t("nav.signIn")}</a></Button>
           ) : null}
 
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={t("nav.menu")}>
+          <Button variant="ghost" size="icon-sm" className="xl:hidden" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={t("nav.menu")}>
             {open ? <X /> : <Menu />}
           </Button>
         </div>
       </div>
-      {open && <nav className="grid gap-1 border-t px-3 py-3 lg:hidden" aria-label="Main">{NAV.map((r) => link(r, true))}</nav>}
+      {open && <nav className="grid gap-1 border-t px-3 py-3 xl:hidden" aria-label="Main">{NAV.map((r) => link(r, true))}</nav>}
     </header>
   );
 }

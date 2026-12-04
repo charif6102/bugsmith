@@ -9,6 +9,8 @@ interface AuthState {
   signIn: (email: string, password: string) => Promise<User>;
   signUp: (name: string, email: string, password: string) => Promise<User>;
   signOut: () => Promise<void>;
+  /** Re-reads the user (credits, plan) after something changed them. */
+  refresh: () => Promise<void>;
 }
 
 const AuthCtx = React.createContext<AuthState | null>(null);
@@ -20,6 +22,10 @@ export function AuthProvider({ available, children }: { available: boolean; chil
   React.useEffect(() => {
     if (!available) { setReady(true); return; }
     api.me().then(setUser, () => setUser(null)).finally(() => setReady(true));
+    // pick up credit or plan changes made elsewhere (an admin, another tab) when the user comes back
+    const onFocus = () => { if (document.visibilityState === "visible") api.me().then(setUser, () => {}); };
+    document.addEventListener("visibilitychange", onFocus);
+    return () => document.removeEventListener("visibilitychange", onFocus);
   }, [available]);
 
   const value = React.useMemo<AuthState>(() => ({
@@ -27,6 +33,7 @@ export function AuthProvider({ available, children }: { available: boolean; chil
     signIn: async (email, password) => { const u = await api.login(email, password); setUser(u); return u; },
     signUp: async (name, email, password) => { const u = await api.register(name, email, password); setUser(u); return u; },
     signOut: async () => { try { await api.logout(); } finally { setUser(null); } },
+    refresh: async () => { try { setUser(await api.me()); } catch { setUser(null); } },
   }), [user, ready, available]);
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;

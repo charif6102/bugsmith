@@ -1,10 +1,30 @@
-# Runs the whole site in containers: docker compose up --build, then open http://localhost:4280
+# Runs everything in containers: docker compose up --build, then open http://localhost:4280
+# (replays, results, accounts, plans and credits; "Fix my code" and live runs need Python on the host)
 services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: bugsmith
+      POSTGRES_USER: bugsmith
+      POSTGRES_PASSWORD: ${BUGSMITH_DB_PASSWORD:-change-me-locally}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bugsmith -d bugsmith"]
+      interval: 5s
+      retries: 12
   analytics:
     build: ./analytics
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/bugsmith
+      DB_USER: bugsmith
+      DB_PASSWORD: ${BUGSMITH_DB_PASSWORD:-change-me-locally}
+      BUGSMITH_INTERNAL_TOKEN: ${BUGSMITH_INTERNAL_TOKEN:-}
     volumes:
       - ./results:/results:ro
-      - analytics-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
   web:
     image: node:22-alpine
     working_dir: /app
@@ -12,6 +32,7 @@ services:
     environment:
       HOST: 0.0.0.0
       ANALYTICS_URL: http://analytics:4290
+      BUGSMITH_INTERNAL_TOKEN: ${BUGSMITH_INTERNAL_TOKEN:-}
     volumes:
       - ./:/app
     ports:
@@ -19,4 +40,4 @@ services:
     depends_on:
       - analytics
 volumes:
-  analytics-data:
+  pgdata:

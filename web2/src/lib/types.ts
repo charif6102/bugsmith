@@ -37,4 +37,24 @@ export interface LiveEvent {
   step?: number; verdict?: string; feedback?: string; text?: string; error?: string; row?: any; attempt?: number;
 }
 
-export interface User { id: number; name: string; email: string; createdAt: string }
+export interface User {
+  id: number; name: string; email: string; createdAt: string;
+  role: "USER" | "ADMIN"; plan: string; credits: number; creditsResetAt: string;
+}
+export interface Plan { code: string; name: string; monthlyCredits: number; priceCents: number; teamAllowed: boolean; maxBugsPerRun: number }
+export interface CreditTx { id: number; delta: number; balanceAfter: number; kind: string; description: string | null; at: string }
+export interface Account { user: User; plan: Plan; spentThisPeriod: number; transactions: CreditTx[]; pendingUpgrade: string | null }
+export interface AdminUser {
+  id: number; name: string; email: string; role: "USER" | "ADMIN"; plan: string; credits: number; creditsResetAt: string;
+  createdAt: string; lastLoginAt: string | null; locked: boolean; spentThisPeriod: number;
+}
+export interface UpgradeRow { id: number; userId: number; userName: string; userEmail: string; currentPlan: string; requestedPlan: string; createdAt: string }
+export interface FixResult { accepted: boolean; attempts: number; steps: number; cost: number; summary: string; error: string; files: string[]; patch: string; has_tests?: boolean; tests_pass?: boolean; finished?: boolean; seconds?: number }
+export interface FixJob {
+  id: string; status: "running" | "finished" | "failed"; name: string; fileCount: number; lines?: number; issue: string; model: string; strategy: string;
+  startedAt: number; result: FixResult | null; charged: number; parent: string | null; root: string;
+  feedback: { rating: "up" | "down"; note: string; at: number } | null; error?: string | null;
+}
+export interface SizeTier { upTo: number | null; units: number }
+export interface Pricing { perAttempt: { solo: number; team: number }; sizeTiers: SizeTier[] }
+export interface FixFile { path: string; before: string | null; after: string | null }
