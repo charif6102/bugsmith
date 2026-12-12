@@ -41,8 +41,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Gateway tests
-        run: node --test gateway/test/*.test.mjs
       - name: Type-check and build the website
         working-directory: web2
         run: |
@@ -50,6 +48,11 @@ jobs:
           npm run typecheck
           npx vite build
           node ../gateway/server.mjs build-static dist/data
+      - name: Site unit tests (diff, highlighter, zip in and out, uploads, prices)
+        working-directory: web2
+        run: npm test
+      - name: Gateway tests (after the build, so caching and compression are tested on real files)
+        run: node --test gateway/test/*.test.mjs
 
   analytics:
     runs-on: ubuntu-latest
