@@ -12,8 +12,9 @@ import re
 from pathlib import Path
 
 SKIP_DIRS = {"__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", ".mypy_cache",
-             ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "_hidden"}
-TEXT = {".py", ".pyi", ".txt", ".md", ".rst", ".toml", ".cfg", ".ini", ".json", ".yaml", ".yml", ".csv"}
+             ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "_hidden", ".next", ".turbo", "coverage"}
+CODE = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
+TEXT = CODE | {".pyi", ".txt", ".md", ".rst", ".toml", ".cfg", ".ini", ".json", ".yaml", ".yml", ".csv", ".html", ".css"}
 
 
 def project_files(root: Path) -> list[Path]:
@@ -25,11 +26,11 @@ def project_files(root: Path) -> list[Path]:
     return out
 
 
-def python_lines(root: Path) -> int:
-    """Non-blank lines of Python: the size the website charges by."""
+def code_lines(root: Path) -> int:
+    """Non-blank lines of code (Python, JavaScript, TypeScript): the size the website charges by."""
     total = 0
     for p in project_files(root):
-        if p.suffix == ".py":
+        if p.suffix in CODE:
             try:
                 total += sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
             except OSError:
@@ -48,7 +49,7 @@ def _score(rel: str, text: str, issue: str, words: set[str]) -> float:
     defined = set(re.findall(r"^\s*(?:def|class)\s+(\w+)", text, re.M))
     score += 5 * len(defined & words)
     score += 0.2 * sum(1 for w in words if w in text)
-    if rel.endswith(".py"):
+    if rel.endswith(tuple(CODE)):
         score += 2
     if "test" in name:
         score -= 1  # tests help, but the code under test matters more
@@ -82,3 +83,6 @@ def project_context(root: Path, issue: str, budget: int = 60_000) -> str:
     for rel, text in sorted(shown):
         lines.append(f'<file path="{rel}">\n{text.rstrip()}\n</file>')
     return "\n".join(lines)
+
+
+python_lines = code_lines  # older name, kept for callers

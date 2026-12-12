@@ -13,15 +13,18 @@ export const isPaidModel = (m) => !/^(mock|ollama)\//.test(String(m));
 export const SIZE_TIERS = [
   { upTo: 300, units: 1 }, { upTo: 1000, units: 2 }, { upTo: 3000, units: 3 }, { upTo: 10000, units: 5 }, { upTo: null, units: 8 },
 ];
+/** Source files a fix is about (and priced by): Python, JavaScript and TypeScript. */
+export const CODE_FILE = /\.(py|js|mjs|cjs|jsx|ts|mts|cts|tsx)$/i;
 export const countLines = (text) => text.split("\n").reduce((n, l) => n + (l.trim() ? 1 : 0), 0);
-/** Non-blank lines of Python in uploaded files. */
-export const pyLines = (files) => files.reduce((n, f) => n + (f.path.endsWith(".py") ? countLines(f.content) : 0), 0);
+/** Non-blank lines of code (Python, JavaScript, TypeScript) in uploaded files. */
+export const codeLines = (files) => files.reduce((n, f) => n + (CODE_FILE.test(f.path) ? countLines(f.content) : 0), 0);
+export const pyLines = codeLines; // older name, kept for callers
 export const sizeUnits = (lines) => SIZE_TIERS.find((t) => t.upTo == null || lines <= t.upTo).units;
 export const fixCost = (model, strategy, lines) => (isPaidModel(model) ? (strategy === "team" ? COST_PER_ATTEMPT.team : COST_PER_ATTEMPT.solo) * sizeUnits(lines) : 0);
 
 // ------------------------------------------------------------------ uploads
 export const FIX_IGNORE = new Set(["__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", ".mypy_cache",
-  ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "fix_runs", "bugsmith_runs"]);
+  ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "fix_runs", "bugsmith_runs", ".next", ".turbo", "coverage"]);
 export const FIX_LIMITS = { files: 200, bytes: 2 * 1024 * 1024, fileBytes: 500 * 1024 };
 
 /** Checks uploaded files before anything is written. Returns clean relative paths; throws an error code the site translates. */
@@ -29,7 +32,7 @@ export function checkUpload(files) {
   if (!Array.isArray(files) || files.length === 0) throw fail("no_files", 400);
   if (files.length > FIX_LIMITS.files) throw fail("project_too_large", 400);
   const seen = new Set();
-  let bytes = 0, python = 0;
+  let bytes = 0, code = 0;
   const out = files.map((f) => {
     if (!f || typeof f.path !== "string" || typeof f.content !== "string") throw fail("file_invalid", 400);
     const rel = f.path.replace(/\\/g, "/").replace(/^(\.\/)+/, "").trim();
@@ -42,10 +45,10 @@ export function checkUpload(files) {
     if (size > FIX_LIMITS.fileBytes) throw fail("file_too_large", 400);
     bytes += size;
     if (bytes > FIX_LIMITS.bytes) throw fail("project_too_large", 400);
-    if (rel.endsWith(".py")) python += 1;
+    if (CODE_FILE.test(rel)) code += 1;
     return { path: rel, content: f.content };
   });
-  if (!python) throw fail("no_python_files", 400);
+  if (!code) throw fail("no_code_files", 400);
   return out;
 }
 

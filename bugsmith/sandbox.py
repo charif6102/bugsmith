@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 IMAGE = os.environ.get("BUGSMITH_SANDBOX_IMAGE", "python:3.12-slim")
+NODE_IMAGE = os.environ.get("BUGSMITH_SANDBOX_NODE_IMAGE", "node:22-slim")
 
 
 @dataclass
@@ -78,7 +79,7 @@ def container_user() -> str:
     return f"{getuid()}:{os.getgid()}"
 
 
-def docker_command(root: Path, argv: list[str], name: str, memory: str = "512m") -> list[str]:
+def docker_command(root: Path, argv: list[str], name: str, memory: str = "512m", image: str | None = None) -> list[str]:
     """The ``docker run`` line for one command. Kept separate so tests can check every limit."""
     return [
         "docker", "run", "--rm", "--name", name,
@@ -89,7 +90,7 @@ def docker_command(root: Path, argv: list[str], name: str, memory: str = "512m")
         "--memory", memory, "--memory-swap", memory, "--cpus", "1", "--pids-limit", "128",
         "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
         "-v", f"{root.resolve()}:/work:ro", "-w", "/work",
-        IMAGE, *argv,
+        image or IMAGE, *argv,
     ]
 
 
@@ -118,13 +119,26 @@ def safe_env() -> dict[str, str]:
 
 def run(root: Path, python_args: list[str], timeout: int) -> Ran:
     """Run ``python <python_args>`` with ``root`` as the working directory, sandboxed when possible."""
+    return run_program(root, "python", python_args, timeout)
+
+
+def node_available() -> bool:
+    """Node.js can run the project's JavaScript tests: in the sandbox image, or installed here."""
+    try:
+        return mode() == "docker" or shutil.which("node") is not None
+    except SandboxUnavailable:
+        return False
+
+
+def run_program(root: Path, program: str, args: list[str], timeout: int) -> Ran:
+    """Run ``python`` or ``node`` with ``args`` in ``root``, in a container when the sandbox is on."""
     try:
         where = mode()
     except SandboxUnavailable as e:
         return Ran(1, f"SANDBOX UNAVAILABLE: {e}. Nothing was run.")
     if where == "docker":
         name = f"bugsmith-{uuid.uuid4().hex[:12]}"
-        cmd = docker_command(root, ["python", *python_args], name)
+        cmd = docker_command(root, [program, *args], name, image=NODE_IMAGE if program == "node" else IMAGE)
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 15)
         except subprocess.TimeoutExpired:
@@ -135,12 +149,15 @@ def run(root: Path, python_args: list[str], timeout: int) -> Ran:
             out += "\n(stopped: the code used more than its memory limit)"
         return Ran(proc.returncode, out)
 
+    exe = sys.executable if program == "python" else shutil.which(program)
+    if not exe:
+        return Ran(1, f"{program} is not installed on this server.")
     kwargs: dict[str, Any] = {"cwd": root, "env": safe_env(), "capture_output": True, "text": True,
                               "encoding": "utf-8", "errors": "replace", "timeout": timeout}
     if os.name == "posix":
         kwargs["preexec_fn"] = _limit_resources
     try:
-        proc = subprocess.run([sys.executable, *python_args], **kwargs)
+        proc = subprocess.run([exe, *args], **kwargs)
     except subprocess.TimeoutExpired:
         return Ran(1, "", timed_out=True)
     return Ran(proc.returncode, (proc.stdout + proc.stderr).strip())

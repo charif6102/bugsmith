@@ -4,9 +4,10 @@ export type CodeFile = { path: string; content: string };
 export type Limits = { files: number; bytes: number; fileBytes: number };
 export const DEFAULT_LIMITS: Limits = { files: 200, bytes: 2 * 1024 * 1024, fileBytes: 500 * 1024 };
 
-const TEXT = /\.(py|pyi|pyw|txt|md|rst|toml|cfg|ini|json|ya?ml|csv|tsv|sql|sh|bat|ps1)$/i;
+const TEXT = /\.(py|pyi|pyw|js|mjs|cjs|jsx|ts|mts|cts|tsx|txt|md|rst|toml|cfg|ini|json|ya?ml|csv|tsv|sql|sh|bat|ps1|html|css)$/i;
+const CODE = /\.(py|js|mjs|cjs|jsx|ts|mts|cts|tsx)$/i;
 const SKIP_DIRS = new Set(["__MACOSX", "__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", ".mypy_cache",
-  ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "fix_runs", "bugsmith_runs"]);
+  ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "fix_runs", "bugsmith_runs", ".next", ".turbo", "coverage"]);
 
 /** Something to read: a picked file, or one entry of a .zip. */
 type Picked = { path: string; size: number; text: () => Promise<string> };
@@ -40,7 +41,8 @@ async function expandZips(name: string, picked: Picked[], blobs: Map<string, Blo
 export async function readPicked(picked: Picked[], limits = DEFAULT_LIMITS) {
   const files: CodeFile[] = [];
   let skipped = 0, bytes = 0;
-  const sorted = [...picked].sort((a, b) => (a.path.endsWith(".py") === b.path.endsWith(".py") ? a.path.localeCompare(b.path) : a.path.endsWith(".py") ? -1 : 1));
+  // code first, so the limits never squeeze out source files in favour of notes
+  const sorted = [...picked].sort((a, b) => (CODE.test(a.path) === CODE.test(b.path) ? a.path.localeCompare(b.path) : CODE.test(a.path) ? -1 : 1));
   for (const p of sorted) {
     const parts = p.path.split("/");
     if (!TEXT.test(p.path) || parts.some((x) => SKIP_DIRS.has(x) || x.endsWith(".egg-info")) || p.size > limits.fileBytes
@@ -59,7 +61,7 @@ export async function fromInput(list: FileList): Promise<{ name: string; picked:
   const folder = top && rel.every((r) => r.startsWith(top + "/"));
   const picked = all.map((file, i) => fromFile(file, folder ? rel[i].slice(top.length + 1) : file.name));
   const blobs = new Map(picked.map((p, i) => [p.path, all[i] as Blob]));
-  return expandZips(folder ? top : all.length === 1 ? all[0].name.replace(/\.py$/, "") : "", picked, blobs);
+  return expandZips(folder ? top : all.length === 1 ? all[0].name.replace(/\.[a-z]+$/i, "") : "", picked, blobs);
 }
 
 type Entry = FileSystemEntry;
@@ -93,7 +95,7 @@ export async function fromDrop(items: DataTransferItemList): Promise<{ name: str
     return expandZips(entries[0].name, picked, blobs);
   }
   for (const e of entries) await walk(e, "");
-  return expandZips(picked.length === 1 ? picked[0].path.split("/").pop()!.replace(/\.py$/, "") : "", picked, blobs);
+  return expandZips(picked.length === 1 ? picked[0].path.split("/").pop()!.replace(/\.[a-z]+$/i, "") : "", picked, blobs);
 }
 
 export const formatSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);

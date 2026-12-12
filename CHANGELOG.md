@@ -5,6 +5,8 @@
 Bugsmith becomes a product: people fix their own Python code with it, pay with credits, and their data is protected.
 
 ### Fix my code
+- Python, JavaScript and TypeScript projects: Python tests run with unittest, JavaScript/TypeScript tests with
+  Node's built-in runner (`node --test`); broken JavaScript is caught with `node --check`; both are coloured.
 - Upload a project folder, a .zip or files (drag and drop), paste code, or start from nothing and let the AI write it.
 - The AI gets the project up front and goes straight to the change; tests are found anywhere (`tests/` or `test*.py`).
 - Old and new code side by side, removed lines in red and new lines in green, with the exact change highlighted,

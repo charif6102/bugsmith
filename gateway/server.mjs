@@ -15,8 +15,8 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { COST_PER_ATTEMPT, FIX_IGNORE, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, countLines, fail, fixCost, isPaidModel, pyLines, rateLimit, rateLimited, sizeUnits } from "./lib/rules.mjs";
-export { COST_PER_ATTEMPT, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, fixCost, pyLines, rateLimit, rateLimited, sizeUnits };
+import { CODE_FILE, COST_PER_ATTEMPT, FIX_IGNORE, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, codeLines, countLines, fail, fixCost, isPaidModel, pyLines, rateLimit, rateLimited, sizeUnits } from "./lib/rules.mjs";
+export { COST_PER_ATTEMPT, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, codeLines, fixCost, pyLines, rateLimit, rateLimited, sizeUnits };
 import { compare, loadRunDetail, overview, safeName, summarize, taskDifficulty, publicRun, loadRuns } from "./lib/data.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -311,7 +311,7 @@ function dirPyLines(dir) {
       if (FIX_IGNORE.has(e.name)) continue;
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.isFile() && e.name.endsWith(".py")) n += countLines(fs.readFileSync(p, "utf8"));
+      else if (e.isFile() && CODE_FILE.test(e.name)) n += countLines(fs.readFileSync(p, "utf8"));
     }
   };
   walk(dir);
@@ -396,7 +396,7 @@ async function startFix(req, body, user) {
   if (!/^[A-Za-z0-9._:\/-]{3,120}$/.test(model)) throw fail("invalid_models", 400);
   const files = checkUpload(body.files);
   return launchFix(req, user, {
-    name: cleanName(body.name), issue, prompt: issue, model, strategy, lines: pyLines(files), fileCount: files.length,
+    name: cleanName(body.name), issue, prompt: issue, model, strategy, lines: codeLines(files), fileCount: files.length,
     prepare: (project) => {
       for (const f of files) {
         const dest = path.join(project, ...f.path.split("/"));

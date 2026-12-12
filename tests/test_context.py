@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bugsmith.context import project_context, python_lines
+from bugsmith.context import code_lines, project_context, python_lines
 from bugsmith.tools import find_tests
 
 
@@ -33,6 +33,10 @@ class ContextTest(unittest.TestCase):
         root = make({"a.py": "x = 1\n\n\ny = 2\n", "notes.txt": "a\nb\nc\n", "venv/x.py": "z = 1\n"})
         self.assertEqual(python_lines(root), 2)
 
+    def test_code_lines_include_javascript_and_typescript(self):
+        root = make({"a.py": "x = 1\n", "b.js": "const y = 2;\n\n", "c.ts": "let z: number = 3;\n", "d.md": "text\n"})
+        self.assertEqual(code_lines(root), 3)
+
     def test_find_tests_anywhere(self):
         self.assertEqual(find_tests(make({"tests/test_a.py": ""})), "tests")
         self.assertEqual(find_tests(make({"app.py": "", "test_app.py": ""})), ".")
@@ -41,3 +45,37 @@ class ContextTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(__import__("shutil").which("node"), "needs Node.js")
+class JavaScriptProjectTest(unittest.TestCase):
+    def test_node_tests_run_and_report(self):
+        from bugsmith.tools import find_js_tests, run_project_tests
+        root = make({"package.json": '{"type":"module"}', "cart.js": "export const total = (xs) => xs.reduce((s, x) => s + x, 0);\n",
+                     "test/cart.test.js": 'import { test } from "node:test";\nimport assert from "node:assert/strict";\n'
+                                          'import { total } from "../cart.js";\ntest("t", () => assert.equal(total([1, 2]), 3));\n',
+                     "node_modules/x/x.test.js": "throw 1"})
+        self.assertEqual(find_js_tests(root), ["test/cart.test.js"])
+        self.assertEqual(run_project_tests(root, 60)[:2], (True, True))
+        (root / "cart.js").write_text("export const total = (xs) => 0;\n")
+        self.assertEqual(run_project_tests(root, 60)[:2], (True, False))
+
+    def test_agent_can_edit_and_search_javascript_but_not_binaries(self):
+        from bugsmith.tools import Workspace
+        root = make({"src/cart.ts": "export const total = 0;\n", "node_modules/x/i.js": "const total = 1;\n", "logo.png": "x"})
+        ws = Workspace(root)
+        self.assertIn("src/cart.ts:1", ws.dispatch("search_code", {"pattern": "total"}))
+        self.assertNotIn("node_modules", ws.dispatch("search_code", {"pattern": "total"}))
+        self.assertNotIn("ERROR", ws.dispatch("replace_in_file", {"path": "src/cart.ts", "old": "= 0", "new": "= 1"}))
+        self.assertIn("cannot be edited", ws.dispatch("write_file", {"path": "logo.png", "content": "y"}))
+
+    def test_finish_refused_for_broken_javascript(self):
+        from bugsmith.agent import syntax_errors
+        from bugsmith.tools import Workspace
+        root = make({"a.js": "function f( {\n"})
+        problems = syntax_errors(Workspace(root), {"a.js"})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("a.js", problems[0])
+        (root / "a.js").write_text("function f() {}\n")
+        self.assertEqual(syntax_errors(Workspace(root), {"a.js"}), [])
+

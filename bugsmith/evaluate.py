@@ -24,7 +24,7 @@ from collections.abc import Callable
 
 from .llm import ScriptedClient
 from .strategies import SolveConfig, SolveResult, Solver
-from .tools import Workspace, run_unittest
+from .tools import Workspace, run_unittest, source_files
 
 BENCHMARK_DIR = Path(__file__).resolve().parent.parent / "benchmark" / "tasks"
 _print_lock = threading.Lock()
@@ -138,13 +138,11 @@ def baseline_hidden(task: Task) -> int:
 def make_patch(original: Path, ws: Path) -> str:
     """Unified diff between the original repo and the agent's version (source files only)."""
     chunks = []
-    paths = {p.relative_to(ws) for p in ws.rglob("*.py")} | {p.relative_to(original) for p in original.rglob("*.py")}
+    paths = {p.relative_to(ws) for p in source_files(ws)} | {p.relative_to(original) for p in source_files(original)}
     for rel in sorted(paths):
-        if rel.parts[0] in ("tests", "_hidden") or "__pycache__" in rel.parts:
-            continue
         old, new = original / rel, ws / rel
-        a = old.read_text(encoding="utf-8").splitlines(keepends=True) if old.exists() else []
-        b = new.read_text(encoding="utf-8").splitlines(keepends=True) if new.exists() else []
+        a = old.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True) if old.exists() else []
+        b = new.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True) if new.exists() else []
         chunks.extend(difflib.unified_diff(a, b, f"a/{rel.as_posix()}", f"b/{rel.as_posix()}"))
     return "".join(chunks)
 
@@ -178,7 +176,7 @@ def oracle_script(task: Task) -> list[tuple[str, dict[str, Any]]]:
     """A 'perfect agent' that writes the reference solution. Used to test the harness."""
     steps: list[tuple[str, dict[str, Any]]] = [("list_files", {})]
     sol = task.path / "solution"
-    for f in sorted(sol.rglob("*.py")):
+    for f in sorted(p for p in sol.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
         steps.append(("write_file", {"path": f.relative_to(sol).as_posix(),
                                      "content": f.read_text(encoding="utf-8")}))
     steps += [("run_tests", {}), ("finish", {"summary": "Applied reference solution."})]

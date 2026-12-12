@@ -16,6 +16,23 @@ from collections.abc import Callable
 from . import sandbox
 
 MAX_OUTPUT_CHARS = 6000
+# Files the agent may edit and search: source code (Python, JavaScript, TypeScript) and the text files that go with it
+EDITABLE = (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".json", ".md", ".txt", ".toml",
+            ".cfg", ".ini", ".yaml", ".yml", ".html", ".css", ".csv")
+SEARCH_SKIP = {"node_modules", "dist", "build", ".next", "coverage", ".venv", "venv"}
+
+
+def source_files(root: Path) -> list[Path]:
+    """Files the agent may change, outside tests, hidden tests and tool folders: what diffs and snapshots cover."""
+    out = []
+    for p in root.rglob("*"):
+        if not p.is_file() or p.suffix not in EDITABLE:
+            continue
+        rel = p.relative_to(root)
+        if rel.parts[0] in ("tests", "_hidden") or any(x in SEARCH_SKIP or x == "__pycache__" for x in rel.parts):
+            continue
+        out.append(p)
+    return out
 PROTECTED_DIRS = ("tests", "_hidden")
 IGNORED_DIRS = {"__pycache__", ".git", ".pytest_cache", "_hidden"}
 
@@ -52,6 +69,40 @@ def find_tests(root: Path) -> str | None:
     return None
 
 
+JS_SOURCE = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+_JS_TEST = re.compile(r"(^|/)(test|tests)/.*\.(c|m)?[jt]s$|(^|/)[^/]*[._-]test\.(c|m)?[jt]s$|(^|/)test[._-][^/]*\.(c|m)?[jt]s$")
+
+
+def find_js_tests(root: Path) -> list[str]:
+    """JavaScript/TypeScript test files that Node's built-in runner (``node --test``) would pick up."""
+    out = []
+    for f in root.rglob("*"):
+        rel = f.relative_to(root).as_posix()
+        if f.is_file() and not any(p in IGNORED_DIRS or p in {"node_modules", "dist", "build"} for p in rel.split("/")) \
+                and _JS_TEST.search(rel):
+            out.append(rel)
+    return sorted(out)
+
+
+def run_project_tests(root: Path, timeout: int = 60) -> tuple[bool, bool, str]:
+    """Runs the project's own tests, Python (unittest) or JavaScript (node --test).
+    Returns (has_tests, passed, output)."""
+    start = find_tests(root)
+    if start is not None:
+        passed, output = run_unittest(root, start, timeout)
+        return True, passed, output
+    js = find_js_tests(root)
+    if js and sandbox.node_available():
+        args = ["--test"]
+        if any(f.endswith((".ts", ".mts", ".cts")) for f in js):
+            args.insert(0, "--experimental-strip-types")  # Node 22.6+ runs TypeScript tests directly
+        ran = sandbox.run_program(root, "node", [*args, *js], timeout)
+        if ran.timed_out:
+            return True, False, f"TIMEOUT: tests did not finish within {timeout}s (infinite loop?)"
+        return True, ran.returncode == 0, ran.output
+    return False, True, ""
+
+
 class Workspace:
     def __init__(self, root: str | Path, test_timeout: int = 60):
         self.root = Path(root).resolve()
@@ -76,8 +127,8 @@ class Workspace:
         rel = self._rel(p)
         if rel.split("/")[0] in PROTECTED_DIRS:
             raise ToolError("tests are read-only: fix the source code, not the tests")
-        if not rel.endswith(".py"):
-            raise ToolError("only .py files can be edited")
+        if not rel.endswith(EDITABLE):
+            raise ToolError(f"this kind of file cannot be edited (allowed: {', '.join(EDITABLE)})")
 
     # ---------- tools ----------
     def list_files(self, path: str = ".") -> str:
@@ -113,9 +164,9 @@ class Workspace:
             raise ToolError(f"invalid regex: {e}")
         base = self._resolve(path)
         hits = []
-        files = [base] if base.is_file() else sorted(base.rglob("*.py"))
+        files = [base] if base.is_file() else sorted(f for f in base.rglob("*") if f.is_file() and f.suffix in EDITABLE)
         for fp in files:
-            if any(part in IGNORED_DIRS for part in fp.relative_to(self.root).parts):
+            if any(part in IGNORED_DIRS or part in SEARCH_SKIP for part in fp.relative_to(self.root).parts):
                 continue
             for i, line in enumerate(fp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                 if rx.search(line):
@@ -150,10 +201,10 @@ class Workspace:
         return f"Wrote {self._rel(p)} ({len(content.splitlines())} lines)."
 
     def run_tests(self) -> str:
-        start = find_tests(self.root)
-        if start is None:
-            return "This project has no tests (no tests/ folder or test*.py files). Check your change with run_python."
-        passed, output = run_unittest(self.root, start, self.test_timeout)
+        has_tests, passed, output = run_project_tests(self.root, self.test_timeout)
+        if not has_tests:
+            return ("This project has no tests that can run here (Python: a tests/ folder or test*.py files; "
+                    "JavaScript/TypeScript: *.test.js files for node --test). Check your change with run_python.")
         status = "ALL TESTS PASSED" if passed else "TESTS FAILED"
         return f"{status}\n{truncate(output)}"
 

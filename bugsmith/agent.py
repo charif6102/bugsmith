@@ -8,8 +8,11 @@ a system prompt, a set of workspace tools it may use, and the *terminal* tools t
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 from collections.abc import Callable
 
@@ -35,8 +38,9 @@ behaviour described in the issue, so make sure every requirement in it holds.
 
 Use one tool at a time and read tool output carefully. Be efficient."""
 
-FAST_PROMPT = """You are Bugsmith, an AI software engineer working for a user on their own Python \
-project. The user asks you to fix a bug, change how the code behaves, or write new code.
+FAST_PROMPT = """You are Bugsmith, an AI software engineer working for a user on their own project \
+(Python, JavaScript or TypeScript). The user asks you to fix a bug, change how the code behaves, or \
+write new code.
 
 The project map and the relevant files are already included in the request, complete and up to \
 date, so do not list or read them again (use read_file only for files marked "not shown").
@@ -57,10 +61,31 @@ FINISH_SCHEMA = SCHEMAS_BY_NAME["finish"]
 MAX_FINISH_REFUSALS = 2
 
 
+def _js_syntax_error(path: Path) -> str | None:
+    """``node --check`` parses a JavaScript file without running it. None when it parses, or without Node."""
+    node = shutil.which("node")
+    if not node:
+        return None
+    try:
+        proc = subprocess.run([node, "--check", str(path)], capture_output=True, text=True, timeout=15,
+                              encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode == 0:
+        return None
+    lines = [line for line in proc.stderr.splitlines() if line.strip() and not line.startswith("    at ")]
+    return " ".join(lines[:4])[:400] or "syntax error"
+
+
 def syntax_errors(workspace: Workspace, files: set[str]) -> list[str]:
-    """Python files the agent edited that no longer compile (compiling never runs the code)."""
+    """Edited files that no longer parse: Python (compiled, never run) and plain JavaScript (node --check)."""
     problems = []
     for rel in sorted(files):
+        if rel.endswith((".js", ".mjs", ".cjs")) and (workspace.root / rel).is_file():
+            err = _js_syntax_error(workspace.root / rel)
+            if err:
+                problems.append(f"{rel}: {err}")
+            continue
         if not rel.endswith(".py"):
             continue
         path = workspace.root / rel
@@ -198,7 +223,7 @@ class Agent:
                 if call.name in self.terminal and "_invalid" not in call.arguments and broken:
                     # Never hand the user code that does not even parse: send the agent back to fix it.
                     refusals += 1
-                    output = ("NOT FINISHED: these files you edited are not valid Python any more:\n"
+                    output = ("NOT FINISHED: these files you edited do not parse any more:\n"
                               + "\n".join(broken) + "\nFix them, then call finish again.")
                 elif call.name in self.terminal and "_invalid" not in call.arguments:
                     output = "Done."

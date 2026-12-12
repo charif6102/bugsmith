@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 from .agent import (CODER_PROMPT, FAST_PROMPT, PLANNER_PROMPT, REFLECT_PROMPT, REVIEWER_PROMPT, SUBMIT_PLAN,
                     SUBMIT_REVIEW, SYSTEM_PROMPT, Agent, AgentResult, EventFn)
-from .tools import EDIT_TOOLS, READ_ONLY_TOOLS, Workspace, find_tests, run_unittest
+from .tools import EDIT_TOOLS, READ_ONLY_TOOLS, Workspace, run_project_tests, source_files
 
 STRATEGIES = ("solo", "team")
 
@@ -71,13 +71,7 @@ class SolveResult:
 
 
 def _snapshot(root: Path) -> dict[str, str]:
-    files = {}
-    for p in root.rglob("*.py"):
-        rel = p.relative_to(root)
-        if rel.parts[0] in ("tests", "_hidden") or "__pycache__" in rel.parts:
-            continue
-        files[rel.as_posix()] = p.read_text(encoding="utf-8")
-    return files
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace") for p in source_files(root)}
 
 
 def _restore(root: Path, snap: dict[str, str]) -> None:
@@ -225,9 +219,8 @@ class Solver:
                 info = self._attempt_team(ws, issue, lessons, out, n, diff_fn)
             else:
                 info = self._attempt_solo(ws, issue, lessons, out, n)
-            test_dir = find_tests(ws.root)
-            out.has_tests = test_dir is not None
-            tests_ok, _ = run_unittest(ws.root, test_dir) if test_dir else (True, "")
+            out.has_tests, tests_ok, _ = run_project_tests(ws.root)
+            test_dir = out.has_tests
             changed = bool(diff_fn())
             signals = {"finished": info["finished"], "changed_code": changed, "visible_tests_pass": tests_ok,
                        "reviewer_approved": info["approved"], "error": info["error"]}

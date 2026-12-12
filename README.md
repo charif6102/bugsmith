@@ -1,8 +1,8 @@
-# 🔨 Bugsmith: AI that fixes your Python bugs, and proves it
+# 🔨 Bugsmith: AI that fixes your code, and proves it
 
 [![CI](https://github.com/charif6102/bugsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/charif6102/bugsmith/actions/workflows/ci.yml) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![react](https://img.shields.io/badge/React%2019-shadcn%2Fui-black) ![spring](https://img.shields.io/badge/Spring%20Boot%203-Spring%20Security-6db33f) ![tasks](https://img.shields.io/badge/benchmark-15%20bugs%20·%20112%20hidden%20tests-orange) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**Upload a Python project, say what is wrong, and get the fix back:** the AI finds the cause, edits the code and runs
+**Upload a Python, JavaScript or TypeScript project, say what is wrong, and get the fix back:** the AI finds the cause, edits the code and runs
 your tests, then shows every change side by side before you download it, and you can keep asking for changes.
 Credits by plan, accounts in PostgreSQL, a Docker sandbox for running strangers' code, and English, French and Spanish.
 
@@ -27,7 +27,7 @@ catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 | **Compare.** Fix rates, hidden-test pass rates, how often each AI was right when it said "done", and a bug-by-bug head to head of any two AIs. | ![Results](docs/web-results.png) |
 | **Run it live.** Signed-in users choose models and bugs and watch every agent work in real time (Server-Sent Events). | ![Sign in](docs/web-login.png) |
 
-**Fix my code.** Upload a Python project folder or a few files (drag and drop works), or paste code, then describe
+**Fix my code.** Upload a Python, JavaScript or TypeScript project (a folder, a .zip or a few files; drag and drop works), or paste code, then describe
 the problem. The AI fixes a copy on the Bugsmith server while you watch every step live. Then you see your old code
 and the fixed code side by side, removed lines in red and new lines in green, and download the fixed files (one file,
 or a .zip). Nothing on the user's computer is touched. Uploads are limited to 200 code and text files and 2 MB, and

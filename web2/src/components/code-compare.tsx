@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { collapse, compareRows, countChanges, type Row, type Side } from "@/lib/linediff";
-import { highlightLines, isPython, type Tok } from "@/lib/highlight";
+import { highlightFor, type Tok } from "@/lib/highlight";
 import { download } from "@/lib/zip";
 import { cn } from "@/lib/utils";
 
@@ -75,10 +75,11 @@ export function CodeCompare({ path, before, after }: { path: string; before: str
   const blocks = React.useMemo(() => collapse(rows), [rows]);
   const { added, removed } = countChanges(rows);
   // colour each version on its own, so strings and comments that span lines stay right
-  const colours = React.useMemo(() => isPython(path) ? {
-    left: highlightLines((before ?? "").replace(/\r\n/g, "\n").split("\n")),
-    right: highlightLines((after ?? "").replace(/\r\n/g, "\n").split("\n")),
-  } : null, [path, before, after]);
+  const colours = React.useMemo(() => {
+    const left = highlightFor(path, (before ?? "").replace(/\r\n/g, "\n").split("\n"));
+    const right = highlightFor(path, (after ?? "").replace(/\r\n/g, "\n").split("\n"));
+    return left && right ? { left, right } : null;
+  }, [path, before, after]);
   const [open, setOpen] = React.useState<Set<number>>(new Set());
   const [whole, setWhole] = React.useState(false);
   const hasGaps = blocks.some((b) => b.kind === "gap");

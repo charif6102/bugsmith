@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkUpload, fixCost, pyLines, runCost } from "../server.mjs";
+import { checkUpload, codeLines, fixCost, pyLines, runCost } from "../server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -97,7 +97,8 @@ test("cost: credits per attempt, free test models cost nothing", () => {
 
 test("fix price grows with the size of the code", () => {
   const file = (n) => [{ path: "a.py", content: "x = 1\n\n".repeat(n) }, { path: "notes.txt", content: "a\n".repeat(5000) }];
-  assert.equal(pyLines(file(13)), 13); // blank lines and non-Python files do not count
+  assert.equal(pyLines(file(13)), 13); // blank lines and non-code files do not count
+  assert.equal(codeLines([{ path: "a.js", content: "a;\n\nb;\n" }, { path: "b.tsx", content: "c\n" }, { path: "c.css", content: "x\n" }]), 3);
   assert.equal(fixCost("nim:auto", "solo", pyLines(file(13))), 1);
   assert.equal(fixCost("nim:auto", "solo", pyLines(file(566))), 2);
   assert.equal(fixCost("nim:auto", "solo", 2500), 3);
@@ -111,7 +112,9 @@ test("uploads: safe relative paths, Python required, size limits", () => {
   assert.equal(code([{ path: "app/main.py", content: "print(1)\n" }]), "ok");
   assert.deepEqual(checkUpload([{ path: ".\\app\\main.py", content: "x" }]).map((f) => f.path), ["app/main.py"]);
   assert.equal(code([]), "no_files");
-  assert.equal(code([{ path: "notes.txt", content: "hi" }]), "no_python_files");
+  assert.equal(code([{ path: "notes.txt", content: "hi" }]), "no_code_files");
+  assert.equal(code([{ path: "src/app.ts", content: "export const x = 1;" }]), "ok");   // TypeScript projects too
+  assert.equal(code([{ path: "index.js", content: "" }, { path: "package.json", content: "{}" }]), "ok");
   for (const bad of ["../evil.py", "/etc/passwd.py", "C:/x.py", "a//b.py", ".git/config.py", "venv/x.py", "a/./b.py"]) {
     assert.equal(code([{ path: bad, content: "x" }]), "file_invalid", bad);
   }

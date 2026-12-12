@@ -32,3 +32,24 @@ test("the text is never changed, only coloured", () => {
   highlightLines(src).forEach((toks, i) => assert.equal(toks.map((t) => t.text).join(""), src[i]));
   assert.ok(isPython("a/b.py") && isPython("x.pyi") && !isPython("README.md"));
 });
+
+import { highlightJsLines, languageOf } from "@/lib/highlight";
+const js = (line: string) => highlightJsLines([line])[0].filter((t) => t.text.trim()).map((t) => `${t.kind}:${t.text.trim()}`);
+
+test("JavaScript and TypeScript: keywords, functions, strings, comments", () => {
+  assert.deepEqual(js("export function total(items) {"), ["kw:export", "kw:function", "fn:total", "txt:(items) {"]);
+  assert.deepEqual(js('const url = `/api/${id}`; // fetch it'), ["kw:const", "txt:url", "op:=", "str:`/api/${id}`", "txt:;", "com:// fetch it"]);
+  assert.deepEqual(js("const n: number = this.count + 1;"), ["kw:const", "txt:n", "op::", "txt:number", "op:=", "self:this", "txt:.count", "op:+", "num:1", "txt:;"]);
+  assert.deepEqual(js("new Map()"), ["kw:new", "cls:Map", "txt:()"]);
+});
+
+test("JavaScript block comments and template strings carry over lines", () => {
+  const lines = highlightJsLines(["/* first", "middle 'not a string'", "end */ let x = `a", "b` + y"]);
+  assert.equal(lines[1][0].kind, "com");
+  assert.equal(lines[2][0].text, "end */");
+  assert.equal(lines[3][0].kind, "str");
+  assert.equal(lines[3][0].text, "b`");
+  const src = ["async function f(a = 'x') { return a?.b ?? 0x1F; }"];
+  assert.equal(highlightJsLines(src)[0].map((t) => t.text).join(""), src[0]);   // text never changes
+  assert.deepEqual(["a.py", "b.ts", "c.tsx", "d.mjs", "e.css"].map(languageOf), ["py", "js", "js", "js", null]);
+});

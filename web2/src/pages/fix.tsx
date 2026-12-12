@@ -23,7 +23,7 @@ import { cancelFix, continueFix, getFixFiles, listFixes, sendFeedback, startFix 
 import { errorText } from "@/lib/errors";
 import { ROLE_STYLE, describeStep, roleKey } from "@/lib/format";
 import { usePlans } from "@/lib/plans";
-import { fixPrice, pythonLines, usePricing } from "@/lib/pricing";
+import { codeLines, fixPrice, usePricing } from "@/lib/pricing";
 import { DEFAULT_LIMITS, EXAMPLE_CODE, formatSize, fromDrop, fromInput, readPicked, type CodeFile, type Limits } from "@/lib/read-files";
 import type { FixFile, FixJob, LiveEvent } from "@/lib/types";
 import { download, makeZip } from "@/lib/zip";
@@ -111,7 +111,7 @@ function UploadBox({ limits, onFiles }: { limits: Limits; onFiles: (name: string
         <Button type="button" variant="outline" disabled={reading} onClick={() => folderRef.current?.click()}><FolderUp /> {t("fix.chooseFolder")}</Button>
       </div>
       <p className="text-xs text-muted-foreground">{t("fix.dropLimits", { files: limits.files, mb: Math.round(limits.bytes / 1024 / 1024) })}</p>
-      <input ref={filesRef} type="file" multiple hidden accept=".zip,.py,.pyi,.txt,.md,.toml,.cfg,.ini,.json,.yaml,.yml,.csv"
+      <input ref={filesRef} type="file" multiple hidden accept=".zip,.py,.pyi,.js,.mjs,.cjs,.jsx,.ts,.mts,.cts,.tsx,.txt,.md,.toml,.cfg,.ini,.json,.yaml,.yml,.csv,.html,.css"
         onChange={(e) => { fromList(e.target.files); e.target.value = ""; }} />
       <input ref={folderRef} type="file" multiple hidden {...{ webkitdirectory: "", directory: "" }}
         onChange={(e) => { fromList(e.target.files); e.target.value = ""; }} />
@@ -128,7 +128,7 @@ function FileSummary({ name, files, skipped, onClear }: { name: string; files: C
         <div className="flex size-10 items-center justify-center rounded-xl bg-muted"><FolderUp className="size-5" /></div>
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">{name}</p>
-          <p className="text-sm text-muted-foreground">{t("fix.loaded", { files: files.length, size: formatSize(size) })} · {t("fix.pyLines", { n: pythonLines(files) })}</p>
+          <p className="text-sm text-muted-foreground">{t("fix.loaded", { files: files.length, size: formatSize(size) })} · {t("fix.pyLines", { n: codeLines(files) })}</p>
         </div>
         <Button type="button" variant="ghost" size="sm" onClick={onClear}><X /> {t("fix.remove")}</Button>
       </div>
@@ -399,7 +399,7 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
   const chosen: CodeFile[] = source === "upload" ? upload?.files ?? []
     : source === "paste" ? (code.trim() ? [{ path: fileName.trim() || "main.py", content: code }] : [])
     : [{ path: fileName.trim() || "main.py", content: "" }];
-  const lines = pythonLines(chosen);
+  const lines = codeLines(chosen);
   const cost = fixPrice(pricing, model, team, lines);
 
   const added = (r: { id: string; cost: number; name: string; files: number; lines: number; parent: string | null; root: string }, text: string): FixJob => ({
@@ -417,7 +417,7 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    const name = source === "upload" ? upload?.name || "my-code" : fileName.replace(/\.py$/, "") || "my-code";
+    const name = source === "upload" ? upload?.name || "my-code" : fileName.replace(/\.[a-z]+$/i, "") || "my-code";
     if (!chosen.length) return setError(t("err.no_files"));
     if (issue.trim().length < 10) return setError(t("err.issue_required"));
     setBusy(true);
@@ -487,7 +487,7 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
                       ? <FileSummary {...upload} onClear={() => setUpload(null)} />
                       : <UploadBox limits={limits} onFiles={(name, fs, skipped) => {
                           setUpload({ name: name || "my-code", files: fs, skipped });
-                          setError(fs.length ? "" : t("err.no_python_files"));
+                          setError(fs.length ? "" : t("err.no_code_files"));
                         }} />}
                   </TabsContent>
                   <TabsContent value="paste" className="grid gap-3">

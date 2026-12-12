@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readPicked } from "@/lib/read-files";
-import { fixPrice, pythonLines, DEFAULT_PRICING } from "@/lib/pricing";
+import { codeLines, fixPrice, pythonLines, DEFAULT_PRICING } from "@/lib/pricing";
 import { unzip } from "@/lib/unzip";
 import { makeZip } from "@/lib/zip";
 
@@ -32,6 +32,13 @@ test("our own zip download opens again with the same content", async () => {
   const files = [{ path: "pkg/é.py", content: "print('héllo')\n" }, { path: "main.py", content: "" }];
   const back = await unzip(makeZip(files));
   assert.deepEqual(await Promise.all(back.map(async (e) => [e.path, await e.text()])), files.map((f) => [f.path, f.content]));
+});
+
+test("JavaScript and TypeScript projects are kept and counted; node_modules is not", async () => {
+  const { files } = await readPicked([pick("src/app.ts", "let a = 1;\n\nlet b = 2;"), pick("index.js", "x"), pick("node_modules/lib/i.js", "junk"),
+    pick("package.json", "{}"), pick(".next/cache.js", "junk")]);
+  assert.deepEqual(files.map((f) => f.path), ["index.js", "src/app.ts", "package.json"]);
+  assert.equal(codeLines(files), 3);
 });
 
 test("price follows the size of the Python code", () => {
