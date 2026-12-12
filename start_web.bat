@@ -12,7 +12,18 @@ rem A fresh shared secret for each start: only the gateway can ask Spring Boot t
 for /f %%T in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString('N')"') do set "BUGSMITH_INTERNAL_TOKEN=%%T"
 if not exist database.properties goto nodb
 rem Bugsmith's Docker database (setup_database_docker.bat) does not always start with Windows
-docker start bugsmith-db >nul 2>nul
+rem If Docker Desktop is closed, open it and wait for it, then wait until the database answers on port 5433
+where docker >nul 2>nul && (
+  docker info >nul 2>nul || (
+    if exist "%ProgramFiles%\Docker\Docker\Docker Desktop.exe" (
+      echo [bugsmith] Starting Docker Desktop for the database...
+      start "" "%ProgramFiles%\Docker\Docker\Docker Desktop.exe"
+      powershell -NoProfile -Command "for ($i=0; $i -lt 90; $i++) { docker info *> $null; if ($LASTEXITCODE -eq 0) { exit 0 }; Start-Sleep 2 }; exit 1" || echo [bugsmith] Docker Desktop did not start in 3 minutes.
+    )
+  )
+  docker start bugsmith-db >nul 2>nul
+  powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', 5433); $c.Close(); exit 0 } catch { Start-Sleep 1 } }; exit 1" && echo [bugsmith] Database is ready. || echo [bugsmith] The database is not answering on port 5433: sign-in will be off. Open Docker Desktop and run this again.
+)
 where mvn >nul 2>nul || goto nomaven
 where java >nul 2>nul || goto nomaven
 rem JAVA_HOME is often stale after a Java upgrade: fall back to the java.exe on PATH
