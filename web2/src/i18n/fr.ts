@@ -384,6 +384,8 @@ export const fr: Dict = {
   "fix.noTests": "Aucun test pour vérifier",
   "fix.testsFail": "Certains de vos tests échouent encore",
   "fix.took": "en {s} s",
+  "fix.patch": "Télécharger le .patch",
+  "fix.patchHint": "Pour les utilisateurs de git : appliquez cette modification à votre copie avec git apply",
   "fix.timeLimit": "L'IA a mis plus de 10 minutes et a été arrêtée. Vos crédits vous ont été rendus. Essayez de décrire le problème plus précisément.",
   "fix.interrupted": "Le site a redémarré pendant cette correction, elle s'est donc arrêtée. Vos crédits vous ont été rendus.",
   "fix.stop": "Arrêter",

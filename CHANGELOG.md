@@ -11,7 +11,8 @@ Bugsmith becomes a product: people fix their own Python code with it, pay with c
 - The AI gets the project up front and goes straight to the change; tests are found anywhere (`tests/` or `test*.py`).
 - Old and new code side by side, removed lines in red and new lines in green, with the exact change highlighted,
   Python syntax colours, folded unchanged lines and a whole-file view; one column on phones.
-- Download one fixed file or a .zip; follow-up requests continue from the current code, as a conversation.
+- Download one fixed file, a .zip, or a .patch for `git apply`; follow-up requests continue from the current code,
+  as a conversation.
 - Live progress (step N of 20), a Stop button with credits refunded, a 10-minute limit, and "It works" /
   "It doesn't work" feedback.
 - The AI cannot finish while a file it edited is not valid Python, and when the project's tests still fail after

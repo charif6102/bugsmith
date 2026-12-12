@@ -208,6 +208,12 @@ function Answer({ job, files, live }: { job: FixJob; files?: FixFile[]; live?: L
           : <Badge className="bg-broke text-white"><ShieldAlert /> {t("fix.testsFail")}</Badge>}
         {r.files.length > 0 && <span className="text-sm text-muted-foreground">{t("fix.meta", { files: r.files.length, steps: r.steps })}</span>}
         {r.seconds != null && <span className="text-sm text-muted-foreground">{t("fix.took", { s: Math.round(r.seconds) })}</span>}
+        {r.patch && (
+          <Button size="sm" variant="ghost" className="ml-auto" title={t("fix.patchHint")}
+            onClick={() => download(`${job.name}-${job.id.slice(-4)}.patch`, new Blob([r.patch], { type: "text/x-diff" }))}>
+            <FileCode2 /> {t("fix.patch")}
+          </Button>
+        )}
       </div>
       {r.finished === false && r.files.length > 0 && (
         <Alert><Info /><AlertTitle>{t("fix.unfinishedTitle")}</AlertTitle><AlertDescription>{t("fix.unfinished")}</AlertDescription></Alert>

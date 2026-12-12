@@ -382,6 +382,8 @@ export const en = {
   "fix.noTests": "No tests to check it",
   "fix.testsFail": "Some of your tests still fail",
   "fix.took": "in {s} s",
+  "fix.patch": "Download .patch",
+  "fix.patchHint": "For git users: apply this change to your own copy with git apply",
   "fix.timeLimit": "The AI took longer than 10 minutes and was stopped. Your credits were given back. Try describing the problem more precisely.",
   "fix.interrupted": "The website was restarted during this fix, so it stopped. Your credits were given back.",
   "fix.stop": "Stop",
