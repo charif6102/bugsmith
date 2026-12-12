@@ -41,10 +41,10 @@ export function SiteHeader({ route, mode }: { route: string; mode: "live" | "sta
 
   return (
     <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-      <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6">
-        <a href="#/home" className="mr-2 flex items-center gap-2 font-semibold tracking-tight">
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-3 min-[360px]:gap-3 min-[360px]:px-4 sm:px-6">
+        <a href="#/home" aria-label="Bugsmith" className="mr-1 flex items-center gap-2 font-semibold tracking-tight min-[360px]:mr-2">
           <span className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Wrench className="size-4" /></span>
-          Bugsmith
+          <span className="max-[359px]:sr-only">Bugsmith</span>
         </a>
         <nav className="hidden items-center gap-0.5 xl:flex" aria-label="Main">{NAV.map((r) => link(r))}</nav>
         <div className="ml-auto flex items-center gap-1.5">
@@ -113,7 +113,7 @@ export function SiteHeader({ route, mode }: { route: string; mode: "live" | "sta
               </DropdownMenuContent>
             </DropdownMenu>
           ) : auth.available ? (
-            <Button size="sm" asChild><a href="#/login"><UserRound /> {t("nav.signIn")}</a></Button>
+            <Button size="sm" asChild><a href="#/login" aria-label={t("nav.signIn")}><UserRound /> <span className="hidden sm:inline">{t("nav.signIn")}</span></a></Button>
           ) : null}
 
           <Button variant="ghost" size="icon-sm" className="xl:hidden" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={t("nav.menu")}>
