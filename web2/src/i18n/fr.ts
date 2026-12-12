@@ -515,6 +515,7 @@ export const fr: Dict = {
   "auth.title": "Bienvenue sur Bugsmith",
   "auth.lede": "Connectez-vous ou créez un compte pour lancer vos propres tentatives.",
   "auth.signIn": "Connexion",
+  "auth.forgot": "Mot de passe oublié ? Demandez à l'administrateur du site : il peut vous en donner un temporaire.",
   "auth.register": "Créer un compte",
   "auth.name": "Votre nom",
   "auth.email": "E-mail",

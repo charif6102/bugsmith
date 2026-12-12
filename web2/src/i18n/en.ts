@@ -513,6 +513,7 @@ export const en = {
   "auth.title": "Welcome to Bugsmith",
   "auth.lede": "Sign in or create an account to start your own runs.",
   "auth.signIn": "Sign in",
+  "auth.forgot": "Forgot your password? Ask the site's admin: they can give you a temporary one.",
   "auth.register": "Create account",
   "auth.name": "Your name",
   "auth.email": "Email",

@@ -129,6 +129,7 @@ export function AuthPage({ onDone, starting = false }: { onDone: () => void; sta
                     <PasswordField id={`${mode}-password`} value={password} onChange={setPassword}
                       autoComplete={mode === "register" ? "new-password" : "current-password"} describedBy={mode === "register" ? "pw-rules" : undefined}
                       invalid={touched && mode === "register" && !passwordOk(password)} />
+                    {mode === "signin" && <p className="text-xs text-muted-foreground">{t("auth.forgot")}</p>}
                     {mode === "register" && (<>
                       <Strength password={password} />
                       <p id="pw-rules" className="text-xs text-muted-foreground">{t("auth.rules")}</p>
