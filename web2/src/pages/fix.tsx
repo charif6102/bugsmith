@@ -508,6 +508,7 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
 
               <Step n={2} title={source === "new" ? t("fix.step2New") : t("fix.step2")} hint={source === "new" ? t("fix.step2NewHint") : t("fix.step2Hint")}>
                 <Textarea id="fix-issue" aria-label={t("fix.step2")} value={issue} onChange={(e) => setIssue(e.target.value)} maxLength={8000} rows={4}
+                  onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit(); }}
                   placeholder={source === "new" ? t("fix.newPlaceholder") : t("fix.issuePlaceholder")} />
                 {source !== "new" && <div><Button type="button" variant="link" className="h-auto p-0" onClick={example}>{t("fix.example")}</Button></div>}
               </Step>

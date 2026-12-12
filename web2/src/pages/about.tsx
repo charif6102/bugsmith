@@ -76,13 +76,13 @@ export function AboutPage({ mode, analytics }: { mode: "live" | "static"; analyt
     { label: t("arch.db"), on: analytics },
   ];
   const flow = [1, 2, 3, 4, 5, 6, 7].map((i) => t(`flow.${i}` as Key));
-  const security = [1, 2, 3, 4, 5, 6, 7].map((i) => t(`sec.${i}` as Key));
+  const security = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => t(`sec.${i}` as Key));
   const stack: [Key, string, Key][] = [
     ["stack.web", "React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui (Radix)", "stack.webWhy"],
     ["stack.gateway", "Node.js, Server-Sent Events (SSE)", "stack.gatewayWhy"],
     ["stack.engine", "Python 3, tool calling (OpenAI format)", "stack.engineWhy"],
     ["stack.service", "Java 17+, Spring Boot 3, Spring Security, Spring Data JPA", "stack.serviceWhy"],
-    ["stack.db", "H2 (SQL)", "stack.dbWhy"],
+    ["stack.db", "PostgreSQL + Flyway", "stack.dbWhy"],
   ];
   return (
     <div className="grid gap-8 pb-16">
