@@ -1,5 +1,15 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]   # other branches are tested through their pull request, not twice
+  pull_request:
+  workflow_dispatch:
+# A newer push replaces the runs still going for the same branch or pull request
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ${{ matrix.os }}
