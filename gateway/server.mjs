@@ -36,6 +36,8 @@ const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; cha
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
   "Cross-Origin-Opener-Policy": "same-origin", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  // Served over HTTPS (BUGSMITH_HSTS=1): browsers must never come back over plain HTTP
+  ...(process.env.BUGSMITH_HSTS === "1" ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" } : {}),
 };
 // The React app is fully self-hosted: no third-party scripts, styles, fonts or trackers.
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
@@ -276,6 +278,7 @@ function spawnJob(job, args, onClose) {
     job.status = code === 0 ? "finished" : "failed";
     const extra = (await onClose?.(code)) || {};
     job.push({ type: "run_" + job.status, code, error: error ?? (code === 0 ? "" : job.stderr.split("\n").filter(Boolean).slice(-3).join(" | ")), ...extra });
+    job.ended = true;
     for (const c of job.clients) c.end();
     job.clients.clear();
   };
@@ -430,8 +433,9 @@ async function launchFix(req, user, { name, issue, prompt, model, strategy, line
     try { job.result = JSON.parse(fs.readFileSync(result, "utf8")); } catch { job.result = null; }
     if (job.result) { metrics.fixesFinished += 1; metrics.fixSeconds += Number(job.result.seconds) || 0; } else metrics.fixesFailed += 1;
     const refunded = job.result ? 0 : await refund(id, job.charged); // stopped before working: give the credits back
+    if (!job.result) job.error = job.timedOut ? "time_limit" : job.cancelled ? "cancelled" : job.error ?? null;
     saveFix(job);
-    return { result: job.result, refunded, ...(job.timedOut ? { error: "time_limit" } : {}) };
+    return { result: job.result, refunded, ...(job.timedOut ? { error: "time_limit" } : job.cancelled ? { error: "cancelled" } : {}) };
   });
   job.timer = setTimeout(() => { job.timedOut = true; job.proc?.kill(); }, FIX_TIME_LIMIT);
   saveFix(job);
@@ -524,7 +528,8 @@ function stream(req, res, run) {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
   const from = Number(req.headers["last-event-id"] || 0);
   for (const ev of run.events.slice(from)) res.write(`id: ${ev.i + 1}\ndata: ${JSON.stringify(ev)}\n\n`);
-  if (run.status !== "running") return res.end();
+  // Stay subscribed until the final event is sent: the status changes a moment earlier, while refunds settle.
+  if (run.ended || (run.status !== "running" && !run.proc)) return res.end();
   run.clients.add(res);
   const ping = setInterval(() => res.write(": ping\n\n"), 15000);
   req.on("close", () => { clearInterval(ping); run.clients.delete(res); });
@@ -596,7 +601,7 @@ export async function handle(req, res) {
         return json(res, { limits: FIX_LIMITS, fixes: [...fixes.values()].filter((f) => owns(user, f)).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 60).map(fixView) });
       }
       if (p === "/api/fix" && req.method === "POST") return json(res, await startFix(req, await readBody(req, 3 * 1024 * 1024), user));
-      const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/files|\/continue|\/feedback)?$/);
+      const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/files|\/continue|\/feedback|\/cancel)?$/);
       const job = m && fixes.get(m[1]);
       if (!job || !owns(user, job)) return json(res, { error: "not_found" }, 404);
       if (!m[2] && req.method === "GET") return json(res, fixView(job));
@@ -604,6 +609,12 @@ export async function handle(req, res) {
       if (m[2] === "/files" && req.method === "GET") return json(res, { files: fixFiles(job, url.searchParams.get("whole") === "1") });
       if (m[2] === "/continue" && req.method === "POST") return json(res, await continueFix(req, job, await readBody(req, 20_000), user));
       if (m[2] === "/feedback" && req.method === "POST") return json(res, recordFeedback(job, await readBody(req, 5_000)));
+      if (m[2] === "/cancel" && req.method === "POST") {
+        if (job.status !== "running") return json(res, { error: "not_running" }, 409);
+        job.cancelled = true;
+        job.proc?.kill(); // the job ends without a result, so its credits are refunded
+        return json(res, { ok: true });
+      }
     }
     // Live runs spend the project's API key: signed-in users only.
     if (p === "/api/runs" || p.startsWith("/api/runs/")) {

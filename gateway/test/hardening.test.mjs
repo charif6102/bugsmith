@@ -96,3 +96,12 @@ test("the site's built-in price table matches the server's", async () => {
   const site = [...ts.matchAll(/\{ upTo: (null|\d+), units: (\d+) \}/g)].map((m) => ({ upTo: m[1] === "null" ? null : Number(m[1]), units: Number(m[2]) }));
   assert.deepEqual(site, SIZE_TIERS);
 });
+
+test("HSTS only when the site says it is served over HTTPS", async (t) => {
+  const plain = await startGateway();
+  const https = await startGateway({ BUGSMITH_HSTS: "1" });
+  t.after(() => { plain.proc.kill(); https.proc.kill(); });
+  assert.equal((await fetch(plain.base + "/api/health")).headers.get("strict-transport-security"), null);
+  assert.match((await fetch(https.base + "/api/health")).headers.get("strict-transport-security"), /max-age=31536000/);
+});
+

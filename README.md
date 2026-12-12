@@ -133,6 +133,8 @@ limits see the real client address. CI builds and starts this whole stack on eve
 | `BUGSMITH_TRUST_PROXY` | `0` | `1` behind a reverse proxy, to read the client address from `X-Forwarded-For` |
 | `BUGSMITH_METRICS_TOKEN` | none | Bearer token for `/api/metrics`; without it, only this machine can read the metrics |
 | `BUGSMITH_ADMIN_EMAIL` | none | This account becomes admin when it signs up (otherwise the first account does) |
+| `COOKIE_SECURE` | `false` | `true` once served over HTTPS: the session cookie is never sent over plain HTTP |
+| `BUGSMITH_HSTS` | `0` | `1` once served over HTTPS: browsers must always use HTTPS (Strict-Transport-Security) |
 
 ### Operate it
 

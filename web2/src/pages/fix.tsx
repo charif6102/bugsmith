@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  ArrowLeft, Bug, Check, ClipboardPaste, Download, FileCode2, FilePlus2, FolderUp, Info, Loader2, LockKeyhole, MessageSquarePlus,
+  ArrowLeft, Bug, Check, Square, ClipboardPaste, Download, FileCode2, FilePlus2, FolderUp, Info, Loader2, LockKeyhole, MessageSquarePlus,
   Pencil, Plus, Send, ServerOff, ShieldAlert, ShieldCheck, ThumbsDown, ThumbsUp, Upload, Wand2, X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -19,7 +19,7 @@ import { CodeCompare } from "@/components/code-compare";
 import { PageHead } from "./page-head";
 import { useAuth } from "@/auth/auth";
 import { useI18n, type Key } from "@/i18n";
-import { continueFix, getFixFiles, listFixes, sendFeedback, startFix } from "@/lib/api";
+import { cancelFix, continueFix, getFixFiles, listFixes, sendFeedback, startFix } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import { ROLE_STYLE, describeStep, roleKey } from "@/lib/format";
 import { usePlans } from "@/lib/plans";
@@ -154,6 +154,17 @@ function Elapsed({ since }: { since: number }) {
   return <span className="tabular-nums">{Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}</span>;
 }
 
+function StopButton({ id }: { id: string }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = React.useState(false);
+  return (
+    <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={busy}
+      onClick={async () => { setBusy(true); try { await cancelFix(id); } catch (e) { toast.error(errorText(e, t)); setBusy(false); } }}>
+      {busy ? <Loader2 className="animate-spin" /> : <Square />} {t("fix.stop")}
+    </Button>
+  );
+}
+
 /** What the AI did for one message: live steps while working, then the verdict and the change. */
 function Answer({ job, files, live }: { job: FixJob; files?: FixFile[]; live?: Live }) {
   const { t } = useI18n();
@@ -161,7 +172,10 @@ function Answer({ job, files, live }: { job: FixJob; files?: FixFile[]; live?: L
   if (job.status === "running") {
     return (
       <div className="grid gap-3">
-        <p className="flex items-center gap-2 font-medium"><Loader2 className="size-4 animate-spin" /> {t("fix.working")} <span className="text-sm font-normal text-muted-foreground"><Elapsed since={job.startedAt} /></span></p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="flex items-center gap-2 font-medium"><Loader2 className="size-4 animate-spin" /> {t("fix.working")} <span className="text-sm font-normal text-muted-foreground"><Elapsed since={job.startedAt} /></span></p>
+          <StopButton id={job.id} />
+        </div>
         <div className="grid gap-1.5">
           <Progress value={Math.min(95, ((live?.steps ?? 0) / MAX_STEPS) * 100 + 4)} className="h-2" aria-label={t("fix.progress", { n: live?.steps ?? 0, max: MAX_STEPS })} />
           <p className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
@@ -181,7 +195,8 @@ function Answer({ job, files, live }: { job: FixJob; files?: FixFile[]; live?: L
     );
   }
   if (!r) {
-    const why = job.error === "time_limit" ? "fix.timeLimit" : job.error === "interrupted" ? "fix.interrupted" : "fix.noResult";
+    const why = job.error === "time_limit" ? "fix.timeLimit" : job.error === "interrupted" ? "fix.interrupted"
+      : job.error === "cancelled" ? "fix.cancelled" : "fix.noResult";
     return <Alert variant="destructive"><Info /><AlertTitle>{t("fix.status.failed")}</AlertTitle><AlertDescription>{t(why as Key)}</AlertDescription></Alert>;
   }
   return (

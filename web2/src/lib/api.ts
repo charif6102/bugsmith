@@ -110,6 +110,7 @@ export const continueFix = (id: string, body: { message: string; model: string; 
   request<StartedFix>(`api/fix/${id}/continue`, { method: "POST", body: JSON.stringify(body) });
 export const sendFeedback = (id: string, rating: "up" | "down", note = "") =>
   request<{ ok: boolean }>(`api/fix/${id}/feedback`, { method: "POST", body: JSON.stringify({ rating, note }) });
+export const cancelFix = (id: string) => request<{ ok: boolean }>(`api/fix/${id}/cancel`, { method: "POST" });
 export const loadPricing = () => request<Pricing>("api/pricing");
 export const getFix = (id: string) => request<FixJob>(`api/fix/${id}`);
 export const getFixFiles = (id: string, whole = false) => request<{ files: FixFile[] }>(`api/fix/${id}/files${whole ? "?whole=1" : ""}`);

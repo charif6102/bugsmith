@@ -383,6 +383,8 @@ export const fr: Dict = {
   "fix.took": "en {s} s",
   "fix.timeLimit": "L'IA a mis plus de 10 minutes et a été arrêtée. Vos crédits vous ont été rendus. Essayez de décrire le problème plus précisément.",
   "fix.interrupted": "Le site a redémarré pendant cette correction, elle s'est donc arrêtée. Vos crédits vous ont été rendus.",
+  "fix.stop": "Arrêter",
+  "fix.cancelled": "Vous avez arrêté cette correction. Vos crédits vous ont été rendus.",
   "fix.downloadLatest": "Télécharger la dernière version",
   "fix.thanks": "Ravi que cela vous aide !",
   "fix.nextTitle": "Et maintenant ?",

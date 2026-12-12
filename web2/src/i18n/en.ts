@@ -381,6 +381,8 @@ export const en = {
   "fix.took": "in {s} s",
   "fix.timeLimit": "The AI took longer than 10 minutes and was stopped. Your credits were given back. Try describing the problem more precisely.",
   "fix.interrupted": "The website was restarted during this fix, so it stopped. Your credits were given back.",
+  "fix.stop": "Stop",
+  "fix.cancelled": "You stopped this fix. Your credits were given back.",
   "fix.downloadLatest": "Download the latest version",
   "fix.thanks": "Glad it helped!",
   "fix.nextTitle": "What next?",

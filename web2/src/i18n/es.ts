@@ -383,6 +383,8 @@ export const es: Dict = {
   "fix.took": "en {s} s",
   "fix.timeLimit": "La IA tardó más de 10 minutos y se detuvo. Te hemos devuelto los créditos. Intenta describir el problema con más precisión.",
   "fix.interrupted": "El sitio se reinició durante esta corrección, así que se detuvo. Te hemos devuelto los créditos.",
+  "fix.stop": "Detener",
+  "fix.cancelled": "Detuviste esta corrección. Te hemos devuelto los créditos.",
   "fix.downloadLatest": "Descargar la última versión",
   "fix.thanks": "¡Nos alegra que te haya servido!",
   "fix.nextTitle": "¿Y ahora qué?",

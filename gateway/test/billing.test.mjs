@@ -222,3 +222,24 @@ test("deleting an account deletes the code that person uploaded; the export list
   assert.equal((await (await call(base, "/api/fix")).json()).fixes.length, 0);
 });
 
+test("a running fix can be stopped by its owner only, and its credits come back", async (t) => {
+  const { server, state } = fakeSpring();
+  server.listen(0);
+  const { base, proc } = await startGateway({ ANALYTICS_URL: `http://127.0.0.1:${server.address().port}`,
+    BUGSMITH_INTERNAL_TOKEN: "secret-token", BUGSMITH_MOCK_DELAY: "2" });
+  t.after(() => { proc.kill(); server.close(); });
+  const r = await call(base, "/api/fix", { method: "POST", body: { files: sampleFiles(), issue: "Bursts after a pause are too large.", model: "nim:auto" } });
+  // nim:auto is a paid model: the fake gateway charges it, then we stop it before it can call the real API
+  const { id, cost } = await r.json();
+  assert.equal(cost, 1);
+  assert.equal((await call(base, `/api/fix/${id}/cancel`, { cookie: "bob", method: "POST" })).status, 404);
+  assert.equal((await call(base, `/api/fix/${id}/cancel`, { method: "POST" })).status, 200);
+  const end = (await waitFor(base, id)).at(-1);
+  assert.equal(end.type, "run_failed");
+  assert.equal(end.error, "cancelled");
+  assert.ok(state.refunds.some((x) => x.reference === id && x.amount === 1));
+  const job = await (await call(base, `/api/fix/${id}`)).json();
+  assert.equal(job.error, "cancelled");
+  assert.equal((await call(base, `/api/fix/${id}/cancel`, { method: "POST" })).status, 409);
+});
+

@@ -30,6 +30,7 @@ services:
       DB_PASSWORD: ${BUGSMITH_DB_PASSWORD}
       BUGSMITH_INTERNAL_TOKEN: ${BUGSMITH_INTERNAL_TOKEN:?set BUGSMITH_INTERNAL_TOKEN in .env}
       BUGSMITH_ADMIN_EMAIL: ${BUGSMITH_ADMIN_EMAIL:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}          # true once the site is served over HTTPS
     volumes:
       - results:/results:ro
     depends_on:
@@ -47,6 +48,8 @@ services:
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       BUGSMITH_TRUST_PROXY: ${BUGSMITH_TRUST_PROXY:-0}
+      BUGSMITH_HSTS: ${BUGSMITH_HSTS:-0}              # 1 once the site is served over HTTPS
+      BUGSMITH_SANDBOX: ${BUGSMITH_SANDBOX:-local}
     volumes:
       - fixruns:/app/fix_runs   # uploaded code and fixes (deleted after 30 days)
       - results:/app/results    # benchmark results, including live runs; starts with the published ones
