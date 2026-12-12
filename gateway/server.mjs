@@ -487,6 +487,31 @@ async function continueFix(req, parent, body, user) {
   });
 }
 
+/** For admins: how Fix my code is doing (volume, outcomes, speed, what people think). No code, no names. */
+export function fixStats(all, now = Date.now()) {
+  const day = 86_400_000;
+  const done = all.filter((f) => f.status !== "running");
+  const ok = done.filter((f) => f.result);
+  const secs = ok.map((f) => Number(f.result.seconds)).filter((x) => x > 0).sort((a, b) => a - b);
+  const pct = (q) => (secs.length ? secs[Math.min(secs.length - 1, Math.floor(q * secs.length))] : null);
+  const count = (pred) => all.filter(pred).length;
+  const reasons = {};
+  for (const f of done.filter((x) => !x.result)) reasons[f.error || "error"] = (reasons[f.error || "error"] || 0) + 1;
+  const models = {};
+  for (const f of all) models[f.model] = (models[f.model] || 0) + 1;
+  return {
+    total: all.length, last24h: count((f) => now - (f.startedAt || 0) < day), last7d: count((f) => now - (f.startedAt || 0) < 7 * day),
+    running: count((f) => f.status === "running"), followUps: count((f) => f.parent),
+    finished: ok.length, changed: ok.filter((f) => f.result.files?.length).length,
+    testsPassed: ok.filter((f) => f.result.has_tests && f.result.tests_pass).length,
+    withoutTests: ok.filter((f) => f.result.has_tests === false).length,
+    stopped: reasons, medianSeconds: pct(0.5), p90Seconds: pct(0.9),
+    creditsCharged: ok.reduce((n, f) => n + (f.charged || 0), 0),
+    thumbsUp: count((f) => f.feedback?.rating === "up"), thumbsDown: count((f) => f.feedback?.rating === "down"),
+    models: Object.entries(models).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([model, n]) => ({ model, n })),
+  };
+}
+
 /** Removes every fix (and the uploaded code) of a deleted account. Running fixes are stopped first. */
 function forgetFixes(user) {
   for (const f of [...fixes.values()].filter((j) => owns(user, j))) {
@@ -601,6 +626,9 @@ export async function handle(req, res) {
         return json(res, { limits: FIX_LIMITS, fixes: [...fixes.values()].filter((f) => owns(user, f)).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 60).map(fixView) });
       }
       if (p === "/api/fix" && req.method === "POST") return json(res, await startFix(req, await readBody(req, 3 * 1024 * 1024), user));
+      if (p === "/api/fix/stats" && req.method === "GET") {
+        return user.role === "ADMIN" ? json(res, fixStats([...fixes.values()])) : json(res, { error: "forbidden" }, 403);
+      }
       const m = p.match(/^\/api\/fix\/(fix_[A-Za-z0-9_]+)(\/events|\/files|\/continue|\/feedback|\/cancel)?$/);
       const job = m && fixes.get(m[1]);
       if (!job || !owns(user, job)) return json(res, { error: "not_found" }, 404);

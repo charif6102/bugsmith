@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHead } from "./page-head";
+import { FixStatsPanel } from "@/components/fix-stats";
 import { useAuth } from "@/auth/auth";
 import { useI18n, type Key } from "@/i18n";
 import { adminDecide, adminUpdate, adminUpgrades, adminUsers } from "@/lib/api";
@@ -49,6 +50,8 @@ export function AdminPage() {
           <Card key={p.code} className="gap-1 py-5"><CardContent><p className="text-sm text-muted-foreground">{t(`plan.${p.code}` as Key)}</p><p className="text-3xl font-semibold">{num(byPlan[p.code] ?? 0)}</p></CardContent></Card>
         ))}
       </div>
+
+      <FixStatsPanel />
 
       <Card className="gap-3">
         <CardHeader><CardTitle>{t("admin.requests")}</CardTitle><CardDescription>{t("admin.requestsLede")}</CardDescription></CardHeader>

@@ -58,3 +58,9 @@ export interface FixJob {
 export interface SizeTier { upTo: number | null; units: number }
 export interface Pricing { perAttempt: { solo: number; team: number }; sizeTiers: SizeTier[] }
 export interface FixFile { path: string; before: string | null; after: string | null }
+
+export interface FixStats {
+  total: number; last24h: number; last7d: number; running: number; followUps: number; finished: number; changed: number;
+  testsPassed: number; withoutTests: number; stopped: Record<string, number>; medianSeconds: number | null; p90Seconds: number | null;
+  creditsCharged: number; thumbsUp: number; thumbsDown: number; models: { model: string; n: number }[];
+}

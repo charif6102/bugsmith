@@ -6,7 +6,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { pruneFixes, rateLimit, RATE_RULES } from "../server.mjs";
+import { fixStats, pruneFixes, rateLimit, RATE_RULES } from "../server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -103,5 +103,31 @@ test("HSTS only when the site says it is served over HTTPS", async (t) => {
   t.after(() => { plain.proc.kill(); https.proc.kill(); });
   assert.equal((await fetch(plain.base + "/api/health")).headers.get("strict-transport-security"), null);
   assert.match((await fetch(https.base + "/api/health")).headers.get("strict-transport-security"), /max-age=31536000/);
+});
+
+test("admin statistics summarise outcomes, speed and feedback", () => {
+  const now = Date.now();
+  const r = (o) => ({ files: ["a.py"], has_tests: true, tests_pass: true, seconds: 30, ...o });
+  const stats = fixStats([
+    { status: "finished", startedAt: now - 1000, model: "nim:auto", charged: 1, result: r({}), feedback: { rating: "up" } },
+    { status: "finished", startedAt: now - 2000, model: "nim:auto", charged: 2, result: r({ seconds: 90, has_tests: false }), parent: "x" },
+    { status: "finished", startedAt: now - 3 * 86_400_000, model: "ollama/q", charged: 0, result: r({ files: [], seconds: 10 }), feedback: { rating: "down" } },
+    { status: "failed", startedAt: now - 9 * 86_400_000, model: "nim:auto", charged: 1, result: null, error: "time_limit" },
+    { status: "running", startedAt: now, model: "nim:auto", charged: 1, result: null },
+  ], now);
+  assert.equal(stats.total, 5);
+  assert.equal(stats.last24h, 3);
+  assert.equal(stats.last7d, 4);
+  assert.equal(stats.finished, 3);
+  assert.equal(stats.changed, 2);
+  assert.equal(stats.testsPassed, 2);
+  assert.equal(stats.withoutTests, 1);
+  assert.deepEqual(stats.stopped, { time_limit: 1 });
+  assert.equal(stats.medianSeconds, 30);
+  assert.equal(stats.creditsCharged, 3);          // refunded (failed) fixes are not counted
+  assert.equal(stats.thumbsUp, 1);
+  assert.equal(stats.thumbsDown, 1);
+  assert.equal(stats.followUps, 1);
+  assert.deepEqual(stats.models[0], { model: "nim:auto", n: 4 });
 });
 

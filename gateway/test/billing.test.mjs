@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 /** Two users (cookie s=ada / s=bob), each with credits; records charges and refunds. */
 function fakeSpring(startCredits = { 1: 20, 2: 20 }) {
   const state = { credits: { ...startCredits }, charges: [], refunds: [] };
-  const users = { ada: { id: 1, name: "Ada", email: "ada@example.com" }, bob: { id: 2, name: "Bob", email: "bob@example.com" } };
+  const users = { ada: { id: 1, name: "Ada", email: "ada@example.com", role: "ADMIN" }, bob: { id: 2, name: "Bob", email: "bob@example.com", role: "USER" } };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -241,5 +241,10 @@ test("a running fix can be stopped by its owner only, and its credits come back"
   const job = await (await call(base, `/api/fix/${id}`)).json();
   assert.equal(job.error, "cancelled");
   assert.equal((await call(base, `/api/fix/${id}/cancel`, { method: "POST" })).status, 409);
+  // only admins see the statistics
+  assert.equal((await call(base, "/api/fix/stats", { cookie: "bob" })).status, 403);
+  const stats = await (await call(base, "/api/fix/stats")).json();
+  assert.ok(stats.total >= 1);
+  assert.ok(stats.stopped.cancelled >= 1);
 });
 

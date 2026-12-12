@@ -1,6 +1,6 @@
 // Talks to the Node.js gateway when it is running; otherwise reads the JSON baked into the static
 // build (GitHub Pages). Accounts and live runs exist only when the gateway (and Spring Boot) run.
-import type { Account, AdminUser, CompareResult, FixFile, FixJob, Pricing, Overview, Plan, Run, RunDetail, UpgradeRow, User } from "./types";
+import type { Account, AdminUser, CompareResult, FixFile, FixJob, FixStats, Pricing, Overview, Plan, Run, RunDetail, UpgradeRow, User } from "./types";
 
 export type Mode = "live" | "static";
 let mode: Mode | null = null;
@@ -110,6 +110,7 @@ export const continueFix = (id: string, body: { message: string; model: string; 
   request<StartedFix>(`api/fix/${id}/continue`, { method: "POST", body: JSON.stringify(body) });
 export const sendFeedback = (id: string, rating: "up" | "down", note = "") =>
   request<{ ok: boolean }>(`api/fix/${id}/feedback`, { method: "POST", body: JSON.stringify({ rating, note }) });
+export const fixStats = () => request<FixStats>("api/fix/stats");
 export const cancelFix = (id: string) => request<{ ok: boolean }>(`api/fix/${id}/cancel`, { method: "POST" });
 export const loadPricing = () => request<Pricing>("api/pricing");
 export const getFix = (id: string) => request<FixJob>(`api/fix/${id}`);
