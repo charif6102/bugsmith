@@ -5,6 +5,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import dev.bugsmith.analytics.billing.CreditService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,13 +21,18 @@ public class AuthService {
     private final AppUserRepository users;
     private final PasswordEncoder encoder;
     private final Clock clock;
+    private final CreditService credits;
+    private final String adminEmail;
     /** Compared against when the email is unknown, so both cases take the same time. */
     private final String dummyHash;
 
-    public AuthService(AppUserRepository users, PasswordEncoder encoder, Clock clock) {
+    public AuthService(AppUserRepository users, PasswordEncoder encoder, Clock clock, CreditService credits,
+                       @Value("${bugsmith.admin-email:}") String adminEmail) {
         this.users = users;
         this.encoder = encoder;
         this.clock = clock;
+        this.credits = credits;
+        this.adminEmail = normaliseEmail(adminEmail);
         this.dummyHash = encoder.encode("timing-equaliser-not-a-real-password-42");
     }
 
@@ -47,9 +54,12 @@ public class AuthService {
         if (email.length() > 254 || !EMAIL.matcher(email).matches()) throw new AuthException("invalid_email", 400);
         checkPassword(password);
         if (users.existsByEmail(email)) throw new AuthException("email_taken", 409);
-        AppUser user = new AppUser(name, email, encoder.encode(password));
+        AppUser user = new AppUser(name, email, encoder.encode(password), clock.instant());
         user.recordSuccess(clock.instant());
-        return users.save(user);
+        // The first account (or the configured admin email) runs the site: it can manage plans and credits.
+        if (users.countByRole(AppUser.Role.ADMIN) == 0 || email.equals(adminEmail)) user.setRole(AppUser.Role.ADMIN);
+        user = users.saveAndFlush(user);
+        return credits.grantSignupCredits(user.getId());
     }
 
     /** Returns the user when the password matches; locks the account after repeated failures. */

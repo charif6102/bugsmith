@@ -149,9 +149,8 @@ class TestOpenRouterClient(unittest.TestCase):
         self.assertEqual(resp.tool_calls[0].name, "list_files")
 
     def test_nvidia_missing_key(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(llm.LLMError) as ctx:
-                llm.make_llm("nim:some/model")
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(llm.LLMError) as ctx:
+            llm.make_llm("nim:some/model")
         self.assertIn("NVIDIA_API_KEY", str(ctx.exception))
 
     def test_rate_limiter_spaces_requests(self):
@@ -186,9 +185,8 @@ class TestOpenRouterClient(unittest.TestCase):
         self.assertEqual(waited.call_count, 3)  # paused 3 times, did not give up after 2 attempts
 
     def test_missing_key(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(llm.LLMError):
-                llm.OpenRouterClient("m", api_key=None)
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(llm.LLMError):
+            llm.OpenRouterClient("m", api_key=None)
 
 
 if __name__ == "__main__":

@@ -9,12 +9,30 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
+
+from . import sandbox
 
 MAX_OUTPUT_CHARS = 6000
+# Files the agent may edit and search: source code (Python, JavaScript, TypeScript) and the text files that go with it
+EDITABLE = (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".json", ".md", ".txt", ".toml",
+            ".cfg", ".ini", ".yaml", ".yml", ".html", ".css", ".csv")
+SEARCH_SKIP = {"node_modules", "dist", "build", ".next", "coverage", ".venv", "venv"}
+
+
+def source_files(root: Path) -> list[Path]:
+    """Files the agent may change, outside tests, hidden tests and tool folders: what diffs and snapshots cover."""
+    out = []
+    for p in root.rglob("*"):
+        if not p.is_file() or p.suffix not in EDITABLE:
+            continue
+        rel = p.relative_to(root)
+        if rel.parts[0] in ("tests", "_hidden") or any(x in SEARCH_SKIP or x == "__pycache__" for x in rel.parts):
+            continue
+        out.append(p)
+    return out
 PROTECTED_DIRS = ("tests", "_hidden")
 IGNORED_DIRS = {"__pycache__", ".git", ".pytest_cache", "_hidden"}
 
@@ -30,31 +48,125 @@ def truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return f"{text[:half]}\n\n... [{len(text) - limit} characters truncated] ...\n\n{text[-half:]}"
 
 
-def _limit_resources() -> None:  # pragma: no cover - only runs in the child
-    """POSIX only: cap memory and CPU of test runs so a bad patch can't hang the PC."""
-    try:
-        import resource
-        resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
-        mem = 1024 * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-    except Exception:
-        pass
-
-
 def run_unittest(root: Path, start_dir: str, timeout: int = 60, pattern: str = "test*.py") -> tuple[bool, str]:
-    """Run ``python -m unittest discover`` in a subprocess. Returns (passed, output)."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    cmd = [sys.executable, "-m", "unittest", "discover", "-s", start_dir, "-t", ".", "-p", pattern]
-    kwargs: dict[str, Any] = dict(cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
-    if os.name == "posix":
-        kwargs["preexec_fn"] = _limit_resources
-    try:
-        proc = subprocess.run(cmd, **kwargs)
-    except subprocess.TimeoutExpired:
+    """Run ``python -m unittest discover`` (in the sandbox when available). Returns (passed, output)."""
+    # A tests/ folder without __init__.py (common in projects that use pytest) is not a package:
+    # discover it as its own top level. "python -m" keeps the project root importable either way.
+    top = "." if start_dir == "." or (root / start_dir / "__init__.py").exists() else start_dir
+    ran = sandbox.run(root, ["-m", "unittest", "discover", "-s", start_dir, "-t", top, "-p", pattern], timeout)
+    if ran.timed_out:
         return False, f"TIMEOUT: tests did not finish within {timeout}s (infinite loop?)"
-    output = (proc.stdout + proc.stderr).strip()
-    return proc.returncode == 0, output
+    return ran.returncode == 0, ran.output
+
+
+# Runs a project's Python tests without needing pytest: unittest classes and pytest-style test functions
+# (functions without arguments; ones that need pytest fixtures are skipped). Exit codes follow pytest:
+# 0 passed, 1 failed, 5 no tests ran. Passed to "python -c" with the folder to search as argument.
+PY_TEST_RUNNER = r"""
+import importlib, importlib.util, inspect, pathlib, sys, traceback, unittest
+root = pathlib.Path('.').resolve()
+sys.path.insert(0, str(root))
+start = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+skip = {'venv', '.venv', 'env', 'node_modules', '__pycache__', '.git', '_hidden'}
+files = sorted(p for p in start.rglob('*.py')
+               if (p.name.startswith('test') or p.name.endswith('_test.py')) and not skip & set(p.parts))
+passed = failed = skipped = 0
+for f in files:
+    name = '.'.join(f.with_suffix('').parts)
+    try:
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            spec = importlib.util.spec_from_file_location(name, f)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+    except Exception:
+        failed += 1
+        print(f'ERROR importing {f}')
+        traceback.print_exc()
+        continue
+    suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+    if suite.countTestCases():
+        r = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
+        bad = len(r.failures) + len(r.errors)
+        failed += bad
+        skipped += len(r.skipped)
+        passed += r.testsRun - bad - len(r.skipped)
+    for fname, fn in sorted(vars(mod).items()):
+        if fname.startswith('test') and inspect.isfunction(fn) and fn.__module__ == mod.__name__:
+            if inspect.signature(fn).parameters:
+                skipped += 1
+                print(f'SKIPPED {f}::{fname} (needs pytest fixtures)')
+                continue
+            try:
+                fn()
+                passed += 1
+            except Exception:
+                failed += 1
+                print(f'FAILED {f}::{fname}')
+                traceback.print_exc()
+print(f'{passed} passed, {failed} failed, {skipped} skipped')
+sys.exit(1 if failed else 5 if passed == 0 else 0)
+"""
+
+
+def run_python_tests(root: Path, start_dir: str, timeout: int = 60) -> tuple[bool, bool, str]:
+    """A project's Python tests: with pytest when the project's Python has it, else the built-in runner.
+    Returns (tests_ran, passed, output)."""
+    has_pytest = sandbox.run(root, ["-c", "import pytest"], 20).returncode == 0
+    args = ["-m", "pytest", "-q", "-p", "no:cacheprovider", start_dir] if has_pytest else ["-c", PY_TEST_RUNNER, start_dir]
+    ran = sandbox.run(root, args, timeout)
+    if ran.timed_out:
+        return True, False, f"TIMEOUT: tests did not finish within {timeout}s (infinite loop?)"
+    if ran.returncode == 5:
+        return False, True, ran.output   # test files, but no test in them
+    return True, ran.returncode == 0, ran.output
+
+
+def find_tests(root: Path) -> str | None:
+    """Where unittest should look: ``tests/`` when it exists, else the project root if it has test files."""
+    if (root / "tests").is_dir():
+        return "tests"
+    for f in root.rglob("test*.py"):
+        if not any(part in IGNORED_DIRS or part in {"venv", ".venv", "env", "node_modules"} for part in f.relative_to(root).parts):
+            return "."
+    return None
+
+
+JS_SOURCE = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+_JS_TEST = re.compile(r"(^|/)(test|tests)/.*\.(c|m)?[jt]s$|(^|/)[^/]*[._-]test\.(c|m)?[jt]s$|(^|/)test[._-][^/]*\.(c|m)?[jt]s$")
+
+
+def find_js_tests(root: Path) -> list[str]:
+    """JavaScript/TypeScript test files that Node's built-in runner (``node --test``) would pick up."""
+    out = []
+    for f in root.rglob("*"):
+        rel = f.relative_to(root).as_posix()
+        if f.is_file() and not any(p in IGNORED_DIRS or p in {"node_modules", "dist", "build"} for p in rel.split("/")) \
+                and _JS_TEST.search(rel):
+            out.append(rel)
+    return sorted(out)
+
+
+def run_project_tests(root: Path, timeout: int = 60) -> tuple[bool, bool, str]:
+    """Runs the project's own tests, Python (unittest) or JavaScript (node --test).
+    Returns (has_tests, passed, output)."""
+    start = find_tests(root)
+    if start is not None:
+        ran, passed, output = run_python_tests(root, start, timeout)
+        if ran:
+            return True, passed, output
+    js = find_js_tests(root)
+    if js and sandbox.node_available():
+        args = ["--test"]
+        if any(f.endswith((".ts", ".mts", ".cts")) for f in js):
+            args.insert(0, "--experimental-strip-types")  # Node 22.6+ runs TypeScript tests directly
+        ran = sandbox.run_program(root, "node", [*args, *js], timeout)
+        if ran.timed_out:
+            return True, False, f"TIMEOUT: tests did not finish within {timeout}s (infinite loop?)"
+        return True, ran.returncode == 0, ran.output
+    return False, True, ""
 
 
 class Workspace:
@@ -81,8 +193,8 @@ class Workspace:
         rel = self._rel(p)
         if rel.split("/")[0] in PROTECTED_DIRS:
             raise ToolError("tests are read-only: fix the source code, not the tests")
-        if not rel.endswith(".py"):
-            raise ToolError("only .py files can be edited")
+        if not rel.endswith(EDITABLE):
+            raise ToolError(f"this kind of file cannot be edited (allowed: {', '.join(EDITABLE)})")
 
     # ---------- tools ----------
     def list_files(self, path: str = ".") -> str:
@@ -118,9 +230,9 @@ class Workspace:
             raise ToolError(f"invalid regex: {e}")
         base = self._resolve(path)
         hits = []
-        files = [base] if base.is_file() else sorted(base.rglob("*.py"))
+        files = [base] if base.is_file() else sorted(f for f in base.rglob("*") if f.is_file() and f.suffix in EDITABLE)
         for fp in files:
-            if any(part in IGNORED_DIRS for part in fp.relative_to(self.root).parts):
+            if any(part in IGNORED_DIRS or part in SEARCH_SKIP for part in fp.relative_to(self.root).parts):
                 continue
             for i, line in enumerate(fp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                 if rx.search(line):
@@ -155,24 +267,26 @@ class Workspace:
         return f"Wrote {self._rel(p)} ({len(content.splitlines())} lines)."
 
     def run_tests(self) -> str:
-        if not (self.root / "tests").is_dir():
-            return "No tests/ directory in this repo."
-        passed, output = run_unittest(self.root, "tests", self.test_timeout)
+        has_tests, passed, output = run_project_tests(self.root, self.test_timeout)
+        if not has_tests:
+            return ("This project has no tests that can run here (Python: a tests/ folder or test*.py files; "
+                    "JavaScript/TypeScript: *.test.js files for node --test). Check your change with run_python.")
         status = "ALL TESTS PASSED" if passed else "TESTS FAILED"
         return f"{status}\n{truncate(output)}"
 
     def run_python(self, code: str) -> str:
-        """Run a short Python snippet in the repo (to reproduce a bug)."""
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-        kwargs: dict[str, Any] = dict(cwd=self.root, env=env, capture_output=True, text=True, timeout=20)
-        if os.name == "posix":
-            kwargs["preexec_fn"] = _limit_resources
-        try:
-            proc = subprocess.run([sys.executable, "-c", code], **kwargs)
-        except subprocess.TimeoutExpired:
+        """Run a short Python snippet in the repo (to reproduce a bug), in the sandbox when available."""
+        ran = sandbox.run(self.root, ["-c", code], 20)
+        if ran.timed_out:
             return "TIMEOUT after 20s"
-        out = (proc.stdout + proc.stderr).strip() or "(no output)"
-        return truncate(f"exit code {proc.returncode}\n{out}")
+        return truncate(f"exit code {ran.returncode}\n{ran.output or '(no output)'}")
+
+    def run_node(self, code: str) -> str:
+        """Run a short JavaScript snippet (an ES module) in the repo, e.g. to check a fix by hand."""
+        ran = sandbox.run_program(self.root, "node", ["--input-type=module", "-e", code], 20)
+        if ran.timed_out:
+            return "TIMEOUT after 20s"
+        return truncate(f"exit code {ran.returncode}\n{ran.output or '(no output)'}")
 
     def finish(self, summary: str = "") -> str:
         self.finished = True
@@ -185,7 +299,7 @@ class Workspace:
             "list_files": self.list_files, "read_file": self.read_file,
             "search_code": self.search_code, "replace_in_file": self.replace_in_file,
             "write_file": self.write_file, "run_tests": self.run_tests,
-            "run_python": self.run_python, "finish": self.finish,
+            "run_python": self.run_python, "run_node": self.run_node, "finish": self.finish,
         }.get(name)
         if fn is None:
             return f"ERROR: unknown tool '{name}'. Available: {', '.join(t['function']['name'] for t in TOOL_SCHEMAS)}"
@@ -224,11 +338,14 @@ TOOL_SCHEMAS = [
           {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
     _tool("run_python", "Run a short Python snippet from the repo root, e.g. to reproduce the bug.",
           {"code": {"type": "string"}}, ["code"]),
-    _tool("run_tests", "Run the repository's test-suite (python -m unittest).", {}, []),
+    _tool("run_node", "Run a short JavaScript snippet (an ES module) from the repo root, e.g. "
+          "import { f } from './src/f.js'; console.log(f(2)).", {"code": {"type": "string"}}, ["code"]),
+    _tool("run_tests", "Run the project's tests (Python: unittest; JavaScript/TypeScript: node --test).", {}, []),
     _tool("finish", "Call when the bug is fixed and verified. Give a short summary of the root cause and fix.",
           {"summary": {"type": "string"}}, ["summary"]),
 ]
 
 SCHEMAS_BY_NAME = {t["function"]["name"]: t for t in TOOL_SCHEMAS}
 READ_ONLY_TOOLS = ["list_files", "read_file", "search_code", "run_python", "run_tests"]
-EDIT_TOOLS = READ_ONLY_TOOLS + ["replace_in_file", "write_file"]
+EDIT_TOOLS = [*READ_ONLY_TOOLS, "replace_in_file", "write_file"]
+WEB_EDIT_TOOLS = [*EDIT_TOOLS, "run_node"]  # the website's agent may also check JavaScript by hand

@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useI18n, type Key } from "@/i18n";
-import { ApiError } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { emailOk, passwordOk, passwordScore, useAuth } from "./auth";
 
@@ -42,13 +42,6 @@ function Strength({ password }: { password: string }) {
       {password && <p className="text-xs text-muted-foreground">{t("auth.strength", { level: t(`auth.${level}` as Key) })}</p>}
     </div>
   );
-}
-
-function errorText(e: unknown, t: (k: Key, v?: Record<string, string | number>) => string) {
-  const code = e instanceof ApiError ? e.code : "network";
-  const key = `err.${code}` as Key;
-  const s = t(key);
-  return s === key ? t("err.generic", { code }) : s;
 }
 
 export function AuthPage({ onDone, starting = false }: { onDone: () => void; starting?: boolean }) {
@@ -107,7 +100,7 @@ export function AuthPage({ onDone, starting = false }: { onDone: () => void; sta
       <Card className="gap-5">
         <CardHeader>
           <div className="mb-2 flex size-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground"><LockKeyhole className="size-5" /></div>
-          <CardTitle className="text-2xl">{t("auth.title")}</CardTitle>
+          <CardTitle className="text-2xl"><h1>{t("auth.title")}</h1></CardTitle>
           <CardDescription>{t("auth.lede")}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -136,6 +129,7 @@ export function AuthPage({ onDone, starting = false }: { onDone: () => void; sta
                     <PasswordField id={`${mode}-password`} value={password} onChange={setPassword}
                       autoComplete={mode === "register" ? "new-password" : "current-password"} describedBy={mode === "register" ? "pw-rules" : undefined}
                       invalid={touched && mode === "register" && !passwordOk(password)} />
+                    {mode === "signin" && <p className="text-xs text-muted-foreground">{t("auth.forgot")}</p>}
                     {mode === "register" && (<>
                       <Strength password={password} />
                       <p id="pw-rules" className="text-xs text-muted-foreground">{t("auth.rules")}</p>

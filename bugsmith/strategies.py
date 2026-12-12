@@ -16,11 +16,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
-from .agent import (CODER_PROMPT, PLANNER_PROMPT, REFLECT_PROMPT, REVIEWER_PROMPT, SUBMIT_PLAN,
+from .agent import (CODER_PROMPT, FAST_PROMPT, PLANNER_PROMPT, REFLECT_PROMPT, REVIEWER_PROMPT, SUBMIT_PLAN,
                     SUBMIT_REVIEW, SYSTEM_PROMPT, Agent, AgentResult, EventFn)
-from .tools import EDIT_TOOLS, READ_ONLY_TOOLS, Workspace, run_unittest
+from .tools import EDIT_TOOLS, READ_ONLY_TOOLS, WEB_EDIT_TOOLS, Workspace, run_project_tests, source_files
 
 STRATEGIES = ("solo", "team")
 
@@ -35,6 +36,9 @@ class SolveConfig:
     review_rounds: int = 2
     max_cost: float | None = None
     verbose: bool = True
+    context: str = ""  # website mode: project map + relevant files, given to the agent up front
+    # Website mode: try again only when the project's own tests show the fix did not work
+    retry_only_if_tests_fail: bool = False
 
 
 @dataclass
@@ -49,6 +53,8 @@ class SolveResult:
     cost: float = 0.0
     seconds: float = 0.0
     error: str = ""
+    has_tests: bool = False
+    tests_pass: bool = False
     attempts_used: int = 0
     chosen_attempt: int = 0
     attempts: list[dict[str, Any]] = field(default_factory=list)
@@ -65,13 +71,7 @@ class SolveResult:
 
 
 def _snapshot(root: Path) -> dict[str, str]:
-    files = {}
-    for p in root.rglob("*.py"):
-        rel = p.relative_to(root)
-        if rel.parts[0] in ("tests", "_hidden") or "__pycache__" in rel.parts:
-            continue
-        files[rel.as_posix()] = p.read_text(encoding="utf-8")
-    return files
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace") for p in source_files(root)}
 
 
 def _restore(root: Path, snap: dict[str, str]) -> None:
@@ -121,18 +121,23 @@ class Solver:
 
     # ------------------------------------------------------------- one attempt
     def _attempt_solo(self, ws: Workspace, issue: str, lessons: str, out: SolveResult, n: int) -> dict[str, Any]:
-        task = f"Here is the issue to fix:\n\n<issue>\n{issue.strip()}\n</issue>\n"
+        if self.cfg.context:
+            task = f"The user's request:\n\n<request>\n{issue.strip()}\n</request>\n\n{self.cfg.context}\n"
+        else:
+            task = f"Here is the issue to fix:\n\n<issue>\n{issue.strip()}\n</issue>\n"
         if lessons:
             task += f"\nA previous attempt failed. Lessons learned:\n<lessons>\n{lessons}\n</lessons>\n"
-        task += "\nStart by exploring the repository."
-        r = self._agent("solo", max_steps=self.cfg.max_steps, system_prompt=SYSTEM_PROMPT,
-                        tools=EDIT_TOOLS).run(ws, task)
+        task += "\nMake the change now." if self.cfg.context else "\nStart by exploring the repository."
+        r = self._agent("solo", max_steps=self.cfg.max_steps, system_prompt=FAST_PROMPT if self.cfg.context else SYSTEM_PROMPT,
+                        tools=WEB_EDIT_TOOLS if self.cfg.context else EDIT_TOOLS).run(ws, task)
         out.add(r, n)
         return {"finished": r.finished, "summary": r.summary, "error": r.error, "approved": None}
 
     def _attempt_team(self, ws: Workspace, issue: str, lessons: str, out: SolveResult, n: int,
                       diff_fn: Callable[[], str]) -> dict[str, Any]:
         issue_block = f"<issue>\n{issue.strip()}\n</issue>"
+        if self.cfg.context:
+            issue_block += f"\n\nThe project files are included below, complete and current:\n{self.cfg.context}"
         lesson_block = f"\n\nA previous attempt failed. Lessons learned:\n<lessons>\n{lessons}\n</lessons>" if lessons else ""
 
         planner = self._agent("planner", max_steps=self.cfg.planner_steps, system_prompt=PLANNER_PROMPT,
@@ -148,7 +153,7 @@ class Solver:
         summary, error, finished = "", "", False
         for rnd in range(self.cfg.review_rounds + 1):
             c = self._agent("coder", max_steps=self.cfg.max_steps, system_prompt=CODER_PROMPT,
-                            tools=EDIT_TOOLS).run(ws, coder_task)
+                            tools=WEB_EDIT_TOOLS if self.cfg.context else EDIT_TOOLS).run(ws, coder_task)
             out.add(c, n)
             summary, finished = c.summary or summary, c.finished
             if c.error:
@@ -214,7 +219,8 @@ class Solver:
                 info = self._attempt_team(ws, issue, lessons, out, n, diff_fn)
             else:
                 info = self._attempt_solo(ws, issue, lessons, out, n)
-            tests_ok, _ = run_unittest(ws.root, "tests") if (ws.root / "tests").is_dir() else (True, "")
+            out.has_tests, tests_ok, _ = run_project_tests(ws.root)
+            test_dir = out.has_tests
             changed = bool(diff_fn())
             signals = {"finished": info["finished"], "changed_code": changed, "visible_tests_pass": tests_ok,
                        "reviewer_approved": info["approved"], "error": info["error"]}
@@ -230,6 +236,8 @@ class Solver:
             if self.cfg.max_cost is not None and out.cost > self.cfg.max_cost:
                 out.error = f"cost budget ${self.cfg.max_cost} exceeded"
                 break
+            if self.cfg.retry_only_if_tests_fail and not (test_dir and changed and not tests_ok):
+                break  # no tests, or nothing changed: another try would only guess again
             if n < self.cfg.attempts:
                 lessons = self._reflect(issue, out.trajectory[start:], signals, out)
 
@@ -239,6 +247,7 @@ class Solver:
             _restore(ws.root, snap)
         out.chosen_attempt = chosen
         out.accepted = out.attempts[chosen - 1]["accepted"]
+        out.tests_pass = bool(out.attempts[chosen - 1]["visible_tests_pass"])
         out.finished = bool(info["finished"])
         out.summary = info["summary"]
         out.error = out.error or info["error"]

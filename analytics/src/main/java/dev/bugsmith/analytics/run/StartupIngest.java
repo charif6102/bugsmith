@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 /**
  * Loads the results once the application has started. This lives in its own bean so the call goes
  * through Spring's proxy: a @Transactional method called on "this" would run without a transaction.
+ * It runs in the background so sign-in is available while the rankings load.
  */
 @Component
 public class StartupIngest implements ApplicationRunner {
@@ -18,6 +19,8 @@ public class StartupIngest implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        loader.ingestAll();
+        Thread t = new Thread(loader::ingestAll, "results-ingest");
+        t.setDaemon(true);
+        t.start();
     }
 }

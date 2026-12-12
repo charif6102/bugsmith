@@ -1,15 +1,19 @@
-# 🔨 Bugsmith: does your AI really fix bugs?
+# 🔨 Bugsmith: AI that fixes your code, and proves it
 
 [![CI](https://github.com/charif6102/bugsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/charif6102/bugsmith/actions/workflows/ci.yml) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![react](https://img.shields.io/badge/React%2019-shadcn%2Fui-black) ![spring](https://img.shields.io/badge/Spring%20Boot%203-Spring%20Security-6db33f) ![tasks](https://img.shields.io/badge/benchmark-15%20bugs%20·%20112%20hidden%20tests-orange) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**AI coding assistants often say "fixed!" when the bug is still there. Bugsmith measures how often they are right.**
+**Upload a Python, JavaScript or TypeScript project, say what is wrong, and get the fix back:** the AI finds the cause, edits the code and runs
+your tests, then shows every change side by side before you download it, and you can keep asking for changes.
+Credits by plan, accounts in PostgreSQL, a Docker sandbox for running strangers' code, and English, French and Spanish.
+
+**And because AI assistants often say "fixed!" when the bug is still there, Bugsmith measures how often they are right.**
 It gives an LLM a bug report and a codebase it has never seen. The agent explores the code, reproduces the
 bug, patches it and runs the tests, entirely on its own: alone, as a **team** (planner → coder → adversarial
 reviewer), or retrying with **Reflexion-style self-critique**. Then **hidden tests it never saw** grade the fix.
 
 A full-stack web app lets anyone replay every step an agent took, compare models bug by bug, and start new
 runs live: **React + shadcn/ui** front end in **English, French and Spanish**, a **Node.js** gateway streaming
-live events, and a **Spring Boot** service with **Spring Security** accounts and an **H2** database. The agent
+live events, and a **Spring Boot** service with **Spring Security** accounts, plans and credits in **PostgreSQL**. The agent
 engine itself is pure Python with zero dependencies and runs on any laptop: models come from **NVIDIA's API
 catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 
@@ -23,6 +27,29 @@ catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 | **Compare.** Fix rates, hidden-test pass rates, how often each AI was right when it said "done", and a bug-by-bug head to head of any two AIs. | ![Results](docs/web-results.png) |
 | **Run it live.** Signed-in users choose models and bugs and watch every agent work in real time (Server-Sent Events). | ![Sign in](docs/web-login.png) |
 
+**Fix my code.** Upload a Python, JavaScript or TypeScript project (a folder, a .zip or a few files; drag and drop works), or paste code, then describe
+the problem. The AI fixes a copy on the Bugsmith server while you watch every step live. Then you see your old code
+and the fixed code side by side, removed lines in red and new lines in green, and download the fixed files (one file,
+or a .zip). Nothing on the user's computer is touched. Uploads are limited to 200 code and text files and 2 MB, and
+each fix is visible only to the person who started it.
+
+**Plans and credits.** Each account has a plan, and its credits refill every 30 days:
+
+| Plan | Credits / month | Team of three AIs | Bugs per run |
+|---|---|---|---|
+| Free | 20 | no | 3 |
+| Pro | 300 | yes | 15 |
+| Team | 1500 | yes | 15 |
+
+Each attempt with a paid model costs 1 credit (solo), 2 (reflexion) or 3 (team of three). Offline and local Ollama
+models are free. Bugsmith charges credits before a run starts, inside a database row lock, so two requests can
+never spend the same credit. It refunds attempts that never reached the model. Every change goes into a credit
+history the user can read on the **Account** page.
+
+The first account created becomes the **admin**. The **Admin** page lists every account with its plan, credits and
+last sign-in, and lets the admin change plans, add or remove credits, and approve upgrade requests. There are no
+card payments yet: **Upgrade** sends a request that the admin approves.
+
 ### Architecture
 
 ![Architecture](docs/web-architecture.png)
@@ -31,7 +58,7 @@ catalog**, **[OpenRouter](https://openrouter.ai)** or a local **Ollama** model.
 |---|---|---|
 | `web2/` | React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui (Radix), lucide icons | Pages, replays, live view; EN/FR/ES; light and dark mode |
 | `gateway/` | Node.js (no dependencies), Server-Sent Events | REST API, session checks, rate limiting, starts Python runs and streams their events |
-| `analytics/` | Java 17+, Spring Boot 3, Spring Security, Spring Data JPA, H2 | Accounts and sessions, rankings and comparisons stored in SQL |
+| `analytics/` | Java 17+, Spring Boot 3, Spring Security, Spring Data JPA, PostgreSQL, Flyway | Accounts, plans, credits and their history, admin, rankings |
 | `bugsmith/` | Python (no dependencies) | The agents, tool sandbox, benchmark and grader |
 
 The gateway asks Spring Boot for rankings and computes the same numbers itself if the service is down, so
@@ -46,11 +73,31 @@ site that can be hosted on GitHub Pages.
 - Cross-site requests refused by both the gateway and Spring Boot (Origin check on every state-changing request).
 - Sign-in **rate-limited** (10 per minute per address); accounts **lock for 15 minutes** after 5 wrong passwords.
 - Live runs spend the owner's API key, so they need a signed-in user, and the gateway **fails closed** if the accounts service is down.
+- Credits can only be charged through the user's own session. Refunds need a secret shared by the gateway and Spring Boot, and a fresh secret is made at every start.
+- Each "Fix my code" job is visible only to the user who started it. Uploaded file paths are checked (no `..`, no absolute paths, no hidden tool folders) before anything is written.
 - Strict **Content-Security-Policy** and security headers; the site loads no third-party scripts, fonts or trackers.
+- **Uploaded code never sees the server's secrets**: when the AI runs a user's tests, the process gets only a short list of
+  harmless environment variables, never API keys, database passwords or tokens.
+- **Sandbox** for servers that accept code from strangers: with `BUGSMITH_SANDBOX=docker`, every test run happens in a
+  throwaway container with no network, no Linux capabilities, a non-root user, a read-only file system and limits on
+  memory, CPU, processes and time. If Docker is missing, nothing runs. CI proves these limits on a real Docker engine.
+- The AI cannot hand back code that does not parse: its "done" is refused until every edited Python file compiles.
+  When the project's tests still fail after its change, it tries once more with what it learned, at no extra cost.
+- Starting fixes is rate-limited per address (12 a minute), the whole API too (600 a minute).
+- Uploaded code is deleted after 30 days (`BUGSMITH_FIX_RETENTION_DAYS`).
+- People can **change their password, download all their data and delete their account** (with their uploaded
+  code) from the Account page, as the GDPR requires for users in the EU.
 
 ### Run the website
 
+Accounts, plans and credits need PostgreSQL 14 or newer. The easiest way on Windows is `setup_database_docker.bat`: with Docker Desktop running, it starts Bugsmith's own PostgreSQL in a container on port 5433 and saves a generated password, so there is nothing to type. With an installed PostgreSQL, run `setup_database.bat` once instead: it creates a
+`bugsmith` database and user and writes `database.properties` (never committed). You type the password of
+PostgreSQL's admin user yourself. On other systems, create the database yourself, then set `DB_URL`, `DB_USER` and
+`DB_PASSWORD`. The tables are created on first start by Flyway migrations.
+
 ```bash
+setup_database_docker.bat          # Windows, once: PostgreSQL in Docker, no password to type
+setup_database.bat                 # or, with an installed PostgreSQL: creates the database
 start_web.bat                      # Windows: builds if needed, starts both services, opens http://127.0.0.1:4280
 stop_web.bat                       # stops them
 
@@ -58,8 +105,51 @@ stop_web.bat                       # stops them
 cd web2 && npm install && npm run build && cd ..
 node gateway/server.mjs            # http://127.0.0.1:4280
 cd analytics && mvn spring-boot:run   # accounts + rankings on :4290 (Java 17+)
-docker compose up --build          # both services in containers (live runs need Python)
+docker compose up --build          # everything in containers, see "Deploy to a server" below
 ```
+
+### Deploy to a server
+
+`docker compose up -d --build` starts PostgreSQL, Spring Boot and the website (React site, Node gateway and the Python
+engine in one image). Put the secrets in a `.env` file next to `docker-compose.yml` (it is never committed):
+
+```bash
+BUGSMITH_DB_PASSWORD=a-long-random-password
+BUGSMITH_INTERNAL_TOKEN=another-long-random-value
+NVIDIA_API_KEY=nvapi-...           # the AI used by "Fix my code"
+BUGSMITH_ADMIN_EMAIL=you@example.com
+```
+
+The web container is read-only, has no Linux capabilities and keeps fixes and results in volumes. Put a reverse proxy
+with HTTPS in front of port 4280 (Caddy, nginx or a cloud load balancer) and set `BUGSMITH_TRUST_PROXY=1` so rate
+limits see the real client address. CI builds and starts this whole stack on every change.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `BUGSMITH_SANDBOX` | `local` | `docker`: run users' code in locked-down containers (use on any public server); `auto`: Docker if available |
+| `BUGSMITH_SANDBOX_IMAGE` | `python:3.12-slim` | Image for the sandbox; build your own on top of it to offer packages such as numpy |
+| `BUGSMITH_FIX_RETENTION_DAYS` | `30` | Days before uploaded code and fixes are deleted |
+| `BUGSMITH_FIX_TIME_LIMIT_MS` | `600000` | A fix is stopped (and refunded) after this time |
+| `BUGSMITH_SIGNUPS_PER_DAY` | `3` | New accounts per visitor address per day, so free credits cannot be farmed (this machine is not capped) |
+| `BUGSMITH_RATE_LIMITS` | on | `off` disables the per-address limits (load tests only) |
+| `BUGSMITH_TRUST_PROXY` | `0` | `1` behind a reverse proxy, to read the client address from `X-Forwarded-For` |
+| `BUGSMITH_METRICS_TOKEN` | none | Bearer token for `/api/metrics`; without it, only this machine can read the metrics |
+| `BUGSMITH_ADMIN_EMAIL` | none | This account becomes admin when it signs up (otherwise the first account does) |
+| `COOKIE_SECURE` | `false` | `true` once served over HTTPS: the session cookie is never sent over plain HTTP |
+| `BUGSMITH_HSTS` | `0` | `1` once served over HTTPS: browsers must always use HTTPS (Strict-Transport-Security) |
+
+### Operate it
+
+- **Health**: `GET /api/health` (gateway, accounts service, sandbox mode). Both containers have health checks.
+- **Metrics**: `GET /api/metrics` in Prometheus format: requests by status, fixes started/finished/failed and their
+  total time, fixes running now, rate-limited requests, uptime.
+- **Backups**: `backup_database.bat` saves the database to `backups\` and keeps the 14 newest copies;
+  `restore_database.bat` puts one back after you type YES (it saves a safety copy first). On a server:
+  `docker compose exec db pg_dump -U bugsmith bugsmith > backup.sql`.
+- **Start time**: Spring Boot runs from a packaged jar with lazy beans and class-data sharing, ready for sign-in in
+  about 5 seconds (measured in CI).
+- **Updates**: the site's files have content hashes, so browsers cache them for a year; a tab left open during an
+  update reloads itself once when it needs a page that changed.
 
 ## Results
 
@@ -239,7 +329,7 @@ bugsmith/
   cli.py         list · validate · bench · fix · serve · report · merge
 web2/            React + shadcn/ui site in 3 languages (try it, replays, results, compare, live runs, accounts)
 gateway/         Node.js API gateway with live event streaming, plus its tests
-analytics/       Spring Boot service: Spring Security accounts, JPA + H2 rankings, with tests
+analytics/       Spring Boot service: accounts, plans, credits (PostgreSQL + Flyway), admin, rankings, with tests
 benchmark/tasks/ 15 tasks (issue, buggy repo, hidden tests, reference solution)
 tests/           38 offline tests
 docs/            DESIGN.md, ADDING_TASKS.md
@@ -254,7 +344,9 @@ pip install -e .                             # optional: adds a `bugsmith` comma
 
 ## Roadmap
 
-- [ ] Docker sandbox and a subset of SWE-bench Lite (real GitHub issues)
+- [x] Docker sandbox for running users' code
+- [ ] Card payments (Stripe) instead of admin-approved upgrades
+- [ ] A subset of SWE-bench Lite (real GitHub issues)
 - [ ] pass@k with temperature sampling plus a model-based patch selector
 - [ ] repository map (tree-sitter-style symbol index) for large codebases
 

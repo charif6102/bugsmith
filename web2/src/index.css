@@ -111,8 +111,26 @@
 @layer base {
   * { @apply border-border outline-ring/50; }
   html { scroll-behavior: smooth; }
+  /* Grid items may shrink below their content, so a long word or a wide table scrolls inside its own box
+     instead of making the whole page wider than a phone screen. */
+  .grid > * { min-width: 0; }
   body { @apply bg-background text-foreground antialiased; font-feature-settings: "cv11", "ss01"; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   }
 }
+
+/* Python syntax colours in the code comparison (readable on the red and green change rows too) */
+:root {
+  --tok-kw: oklch(0.48 0.2 300); --tok-str: oklch(0.5 0.13 150); --tok-num: oklch(0.55 0.15 55);
+  --tok-com: oklch(0.55 0.01 260); --tok-fn: oklch(0.48 0.16 255); --tok-cls: oklch(0.5 0.14 200);
+  --tok-bi: oklch(0.5 0.12 190); --tok-dec: oklch(0.55 0.15 55); --tok-self: oklch(0.52 0.12 20);
+}
+.dark {
+  --tok-kw: oklch(0.76 0.14 305); --tok-str: oklch(0.8 0.13 145); --tok-num: oklch(0.8 0.12 65);
+  --tok-com: oklch(0.62 0.01 260); --tok-fn: oklch(0.78 0.12 250); --tok-cls: oklch(0.8 0.11 195);
+  --tok-bi: oklch(0.78 0.1 190); --tok-dec: oklch(0.8 0.12 65); --tok-self: oklch(0.76 0.11 25);
+}
+.tok-kw { color: var(--tok-kw); } .tok-str { color: var(--tok-str); } .tok-num { color: var(--tok-num); }
+.tok-com { color: var(--tok-com); font-style: italic; } .tok-fn { color: var(--tok-fn); } .tok-cls { color: var(--tok-cls); }
+.tok-bi { color: var(--tok-bi); } .tok-dec { color: var(--tok-dec); } .tok-self { color: var(--tok-self); font-style: italic; }

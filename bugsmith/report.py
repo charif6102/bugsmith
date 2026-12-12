@@ -200,7 +200,7 @@ def render_html(rows: list[dict[str, Any]], out_dir: Path | None = None, title: 
         (str(len(rows)), "graded runs"),
         (f"${total_cost:.2f}", "total API cost"),
     ]
-    kpi_html = "".join(f"<div class='kpi'><b>{v}</b><span>{l}</span></div>" for v, l in kpis)
+    kpi_html = "".join(f"<div class='kpi'><b>{v}</b><span>{label}</span></div>" for v, label in kpis)
     table = "".join(
         f"<tr><td class='num'>{i}</td><td><code>{esc(s['config'])}</code></td><td class='num'>{s['resolved']}/{s['total']}</td>"
         f"<td class='num'><b>{s['rate']}%</b></td><td class='num'>{s['hidden_test_rate']}%</td>"

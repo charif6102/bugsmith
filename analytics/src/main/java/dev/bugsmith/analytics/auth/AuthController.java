@@ -25,20 +25,33 @@ public class AuthController {
     public record LoginRequest(String email, String password) {
     }
 
-    public record UserView(Long id, String name, String email, Instant createdAt) {
-        static UserView of(AppUser u) {
-            return new UserView(u.getId(), u.getName(), u.getEmail(), u.getCreatedAt());
+    public record PasswordRequest(String current, String next) {
+    }
+
+    public record DeleteRequest(String password) {
+    }
+
+    public record UserView(Long id, String name, String email, String role, String plan, int credits,
+                           Instant creditsResetAt, Instant createdAt) {
+        public static UserView of(AppUser u) {
+            return new UserView(u.getId(), u.getName(), u.getEmail(), u.getRole().name(), u.getPlanCode(),
+                    u.getCreditsRemaining(), u.getCreditsResetAt(), u.getCreatedAt());
         }
     }
 
     private final AuthService auth;
     private final AppUserRepository users;
     private final SecurityContextRepository contexts;
+    private final dev.bugsmith.analytics.billing.CreditService credits;
+    private final AccountService account;
 
-    public AuthController(AuthService auth, AppUserRepository users, SecurityContextRepository contexts) {
+    public AuthController(AuthService auth, AppUserRepository users, SecurityContextRepository contexts,
+                          dev.bugsmith.analytics.billing.CreditService credits, AccountService account) {
         this.auth = auth;
         this.users = users;
         this.contexts = contexts;
+        this.credits = credits;
+        this.account = account;
     }
 
     @PostMapping("/register")
@@ -58,7 +71,7 @@ public class AuthController {
     @GetMapping("/me")
     public ResponseEntity<Map<String, Object>> me(Authentication authentication) {
         return users.findByEmail(authentication.getName())
-                .<ResponseEntity<Map<String, Object>>>map(u -> ResponseEntity.ok(Map.of("user", UserView.of(u))))
+                .<ResponseEntity<Map<String, Object>>>map(u -> ResponseEntity.ok(Map.of("user", UserView.of(credits.current(u.getId())))))
                 .orElseGet(() -> ResponseEntity.status(401).body(Map.of("error", "unauthorized")));
     }
 
@@ -70,9 +83,28 @@ public class AuthController {
         return Map.of("ok", true);
     }
 
-    @ExceptionHandler(AuthException.class)
-    public ResponseEntity<Map<String, String>> failed(AuthException e) {
-        return ResponseEntity.status(e.status()).body(Map.of("error", e.code()));
+    @PostMapping("/password")
+    public Map<String, Object> changePassword(@RequestBody PasswordRequest body, Authentication authentication) {
+        account.changePassword(authentication.getName(), body.current(), body.next());
+        return Map.of("ok", true);
+    }
+
+    /** Everything stored about the signed-in person, as a JSON file to keep. */
+    @GetMapping("/export")
+    public ResponseEntity<Map<String, Object>> export(Authentication authentication) {
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"bugsmith-my-data.json\"")
+                .body(account.export(authentication.getName()));
+    }
+
+    /** Deletes the account after the password is confirmed, and signs out. */
+    @PostMapping("/delete")
+    public Map<String, Object> delete(@RequestBody DeleteRequest body, Authentication authentication, HttpServletRequest req) {
+        AppUser gone = account.delete(authentication.getName(), body.password());
+        HttpSession session = req.getSession(false);
+        if (session != null) session.invalidate();
+        SecurityContextHolder.clearContext();
+        return Map.of("ok", true, "id", gone.getId(), "email", gone.getEmail());
     }
 
     /** Stores the signed-in user in a new session id (prevents session fixation). */

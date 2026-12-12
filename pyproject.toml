@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bugsmith"
-version = "0.2.0"
+version = "1.0.0"
 description = "Autonomous bug-fixing AI agents (solo, team, reflexion) with a hidden-test benchmark and live dashboard"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,3 +17,13 @@ bugsmith = "bugsmith.cli:main"
 
 [tool.setuptools]
 packages = ["bugsmith"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 130
+extend-exclude = ["benchmark/tasks", "results", "fix_runs", "bugsmith_runs"]
+
+[tool.ruff.lint]
+# Real bugs and outdated syntax; style is left to the authors.
+select = ["E", "F", "W", "B", "UP", "SIM", "PLE", "RUF"]
+ignore = ["E501", "SIM105", "SIM108", "RUF001", "RUF002", "RUF003", "B904", "SIM115", "RUF012"]

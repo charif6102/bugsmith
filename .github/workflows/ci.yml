@@ -1,5 +1,15 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]   # other branches are tested through their pull request, not twice
+  pull_request:
+  workflow_dispatch:
+# A newer push replaces the runs still going for the same branch or pull request
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -8,8 +18,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.10", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - name: Unit tests
@@ -18,19 +28,30 @@ jobs:
         run: python -m bugsmith validate
       - name: Offline end-to-end run
         run: python -m bugsmith bench --models mock/oracle,mock/noop --out results/ci --quiet
+      - name: Sandbox limits on a real Docker engine (no network, read-only, unprivileged, time limit)
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        env:
+          BUGSMITH_DOCKER_TESTS: "1"
+        run: |
+          docker pull -q python:3.12-slim
+          docker pull -q node:22-slim
+          python -m unittest tests.test_sandbox -v
+      - name: Lint (ruff)
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        run: |
+          pip install -q ruff
+          ruff check bugsmith tests
 
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Gateway tests
-        run: node --test gateway/test/*.test.mjs
       - name: Type-check and build the website
         working-directory: web2
         run: |
@@ -38,16 +59,80 @@ jobs:
           npm run typecheck
           npx vite build
           node ../gateway/server.mjs build-static dist/data
+      - name: Site unit tests (diff, highlighter, zip in and out, uploads, prices)
+        working-directory: web2
+        run: npm test
+      - name: Known vulnerabilities in the site's libraries (high or critical)
+        working-directory: web2
+        run: npm audit --omit=dev --audit-level=high
+      - name: Gateway tests (after the build, so caching and compression are tested on real files)
+        run: node --test gateway/test/*.test.mjs
 
   analytics:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bugsmith_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
-      - name: Spring Boot tests (accounts, security, analytics)
+      - name: Spring Boot tests on PostgreSQL (accounts, credits, plans, admin, security, analytics)
         working-directory: analytics
+        env:
+          TEST_DB_URL: jdbc:postgresql://localhost:5432/bugsmith_test
+          TEST_DB_USER: postgres
+          TEST_DB_PASSWORD: postgres
         run: mvn -B test
+      - name: Start time of the packaged service (how long until sign-in works)
+        working-directory: analytics
+        env:
+          DB_URL: jdbc:postgresql://localhost:5432/bugsmith_test
+          DB_USER: postgres
+          DB_PASSWORD: postgres
+          BUGSMITH_LOG: /tmp/analytics.log
+        run: |
+          mvn -B -q -DskipTests package
+          for run in cold warm; do
+            start=$(date +%s%N)
+            java -XX:TieredStopAtLevel=1 -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=target/bugsmith.jsa -jar target/bugsmith-analytics.jar > /tmp/$run.out 2>&1 &
+            pid=$!
+            for i in $(seq 1 120); do
+              curl -sf -o /dev/null localhost:4290/api/billing/plans && break
+              sleep 0.25
+            done
+            curl -sf localhost:4290/api/billing/plans > /dev/null || { tail -40 /tmp/$run.out; exit 1; }
+            echo "$run start: ready for sign-in in $(( ($(date +%s%N) - start) / 1000000 )) ms"
+            kill $pid; wait $pid 2>/dev/null || true
+          done
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and start the whole stack (PostgreSQL, Spring Boot, website + engine)
+        run: |
+          printf 'BUGSMITH_DB_PASSWORD=ci-%s\nBUGSMITH_INTERNAL_TOKEN=ci-%s\n' "$RANDOM$RANDOM" "$RANDOM$RANDOM" > .env
+          docker compose up -d --build --wait --wait-timeout 420
+      - name: Check it end to end through the website
+        run: |
+          curl -sf localhost:4280/api/health | tee health.json
+          grep -q '"analytics":true' health.json
+          curl -sf localhost:4280/api/billing/plans | grep -q '"FREE"'
+          curl -sf localhost:4280/ | grep -q '<div id="root">'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Origin: http://localhost:4280' localhost:4280/api/fix -d '{}')
+          test "$code" = "401"   # fixes need an account
+          docker compose exec -T web python3 -m bugsmith validate
+      - name: Logs
+        if: always()
+        run: docker compose logs --tail 80
+

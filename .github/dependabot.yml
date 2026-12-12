@@ -1,0 +1,26 @@
+# Weekly pull requests that keep dependencies up to date (security fixes arrive as soon as they are published).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /web2
+    schedule: { interval: weekly }
+    groups:
+      web:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: maven
+    directory: /analytics
+    schedule: { interval: weekly }
+    groups:
+      spring:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: docker
+    directory: /analytics
+    schedule: { interval: monthly }

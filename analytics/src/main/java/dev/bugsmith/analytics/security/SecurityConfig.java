@@ -27,6 +27,9 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionFixation(f -> f.changeSessionId()))
             .authorizeHttpRequests(a -> a
                 .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login", "/api/auth/logout").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/billing/plans").permitAll()
+                // protected by the gateway's shared secret (checked in BillingController), not by a user session
+                .requestMatchers(HttpMethod.POST, "/api/internal/refund").permitAll()
                 .requestMatchers("/api/analytics/**", "/actuator/health", "/error").permitAll()
                 .anyRequest().authenticated())
             .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> {

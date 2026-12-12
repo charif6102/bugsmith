@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowDown, ArrowRight, Eye, Microscope, Play, Scale, ShieldCheck, Sparkles, Bug, Wrench, FlaskConical } from "lucide-react";
+import { ArrowRight, Wand2, Eye, Microscope, Play, Scale, ShieldCheck, Sparkles, Bug, Wrench, FlaskConical, Columns2, LockKeyhole, FolderUp, MessageSquareText, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -84,7 +84,7 @@ function TryIt({ ov, mode }: { ov: Overview; mode: "live" | "static" }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-4">
-          <Button size="lg" onClick={watch} disabled={loading || !hasRun(config)} className="h-12 px-7 text-base">
+          <Button size="lg" onClick={watch} disabled={loading || !hasRun(config)} className="h-auto min-h-12 max-w-full shrink px-7 py-2 text-base whitespace-normal">
             <Play /> {t("try.watch", { agent: agentName(config, t) })}
           </Button>
           <p className="text-sm text-muted-foreground">
@@ -140,21 +140,56 @@ export function HomePage({ ov, onOpen, mode }: { ov: Overview; onOpen: (c: strin
     { icon: Eye, title: t("solve.2.title"), body: t("solve.2.body") },
     { icon: ShieldCheck, title: t("solve.3.title"), body: t("solve.3.body") },
   ];
+  const trust = [
+    { icon: ShieldCheck, label: t("home.trust1") },
+    { icon: Columns2, label: t("home.trust2") },
+    { icon: LockKeyhole, label: t("home.trust3") },
+  ];
+  const flow = [
+    { icon: FolderUp, title: t("home.flow1.title"), body: t("home.flow1.body") },
+    { icon: MessageSquareText, title: t("home.flow2.title"), body: t("home.flow2.body") },
+    { icon: Download, title: t("home.flow3.title"), body: t("home.flow3.body") },
+  ];
   const steps = [
     { icon: Bug, title: t("home.step1.title"), body: t("home.step1.body") },
     { icon: Wrench, title: t("home.step2.title"), body: t("home.step2.body") },
     { icon: FlaskConical, title: t("home.step3.title"), body: t("home.step3.body") },
   ];
   return (
-    <div className="grid gap-20 py-12 sm:py-16">
+    <div className="grid gap-20 py-12 sm:py-16 [&>*]:min-w-0">
       <section className="grid max-w-3xl gap-6">
         <Badge variant="secondary" className="gap-1.5 px-3 py-1"><Sparkles /> {t("home.badge")}</Badge>
-        <h1 className="text-4xl leading-[1.05] font-semibold tracking-tight text-balance sm:text-6xl">{t("home.title")}</h1>
+        <h1 className="text-[2.15rem] leading-[1.05] font-semibold tracking-tight text-balance hyphens-auto break-words sm:text-6xl">{t("home.title")}</h1>
         <p className="max-w-2xl text-lg leading-relaxed text-muted-foreground sm:text-xl">{t("home.lede")}</p>
         <div className="flex flex-wrap gap-3">
-          <Button size="lg" className="h-12 px-7 text-base" asChild><a href="#try" onClick={(e) => { e.preventDefault(); document.getElementById("try")?.scrollIntoView({ behavior: "smooth" }); }}><ArrowDown /> {t("home.ctaTry")}</a></Button>
+          <Button size="lg" className="h-12 px-7 text-base" asChild><a href="#/fix"><Wand2 /> {t("home.ctaTry")}</a></Button>
           <Button size="lg" variant="outline" className="h-12 px-7 text-base" asChild><a href="#/results">{t("home.ctaResults")} <ArrowRight /></a></Button>
         </div>
+        <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+          {trust.map(({ icon: Icon, label }) => <li key={label} className="flex items-center gap-2"><Icon className="size-4 text-pass" /> {label}</li>)}
+        </ul>
+        <p className="text-sm text-muted-foreground">{t("home.priceNote")} <a href="#/pricing" className="font-medium text-foreground underline underline-offset-4">{t("nav.pricing")}</a></p>
+      </section>
+
+      <section className="grid gap-6">
+        <SectionHead title={t("home.flowTitle")} lede={t("home.flowLede")} />
+        <ol className="grid gap-4 md:grid-cols-3">
+          {flow.map(({ icon: Icon, title, body }, i) => (
+            <li key={title}>
+              <Card className="h-full gap-3">
+                <CardHeader>
+                  <div className="mb-2 flex items-center gap-3">
+                    <span className="flex size-8 items-center justify-center rounded-full bg-foreground text-sm font-semibold text-background">{i + 1}</span>
+                    <Icon className="size-5 text-muted-foreground" />
+                  </div>
+                  <CardTitle>{title}</CardTitle>
+                </CardHeader>
+                <CardContent><CardDescription className="text-[15px] leading-relaxed">{body}</CardDescription></CardContent>
+              </Card>
+            </li>
+          ))}
+        </ol>
+        <div><Button asChild><a href="#/fix"><Wand2 /> {t("home.ctaTry")}</a></Button></div>
       </section>
 
       <section className="grid gap-6">

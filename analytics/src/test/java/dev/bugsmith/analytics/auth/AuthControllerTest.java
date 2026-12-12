@@ -5,11 +5,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import dev.bugsmith.analytics.support.DbTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
@@ -17,13 +18,18 @@ import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-class AuthControllerTest {
+@Import(DbTest.ClockConfig.class)
+class AuthControllerTest extends DbTest {
     @Autowired MockMvc mvc;
     @Autowired AppUserRepository users;
+    @Autowired dev.bugsmith.analytics.billing.CreditTransactionRepository ledger;
 
-    @BeforeEach
-    void clean() {
-        users.deleteAll();
+    static MockHttpSession sessionOf(MvcResult r) {
+        return (MockHttpSession) r.getRequest().getSession(false);
+    }
+
+    MvcResult postJson(String url, MockHttpSession session, String json) throws Exception {
+        return mvc.perform(post(url).session(session).contentType(MediaType.APPLICATION_JSON).content(json)).andReturn();
     }
 
     MvcResult register(String name, String email, String password) throws Exception {
@@ -102,5 +108,68 @@ class AuthControllerTest {
     @Test
     void publicAnalyticsStayOpen() throws Exception {
         mvc.perform(get("/api/analytics/health")).andExpect(status().isOk());
+    }
+
+    @Test
+    void changePasswordNeedsTheCurrentOneAndAStrongNewOne() throws Exception {
+        MockHttpSession session = sessionOf(register("Ada", "ada@example.com", "correct horse 42"));
+        assertThat(postJson("/api/auth/password", session, "{\"current\":\"wrong pass 99\",\"next\":\"brand new pass 7\"}")
+                .getResponse().getContentAsString()).contains("wrong_password");
+        assertThat(postJson("/api/auth/password", session, "{\"current\":\"correct horse 42\",\"next\":\"short1\"}")
+                .getResponse().getStatus()).isEqualTo(400);
+        assertThat(postJson("/api/auth/password", session, "{\"current\":\"correct horse 42\",\"next\":\"correct horse 42\"}")
+                .getResponse().getContentAsString()).contains("same_password");
+        assertThat(postJson("/api/auth/password", session, "{\"current\":\"correct horse 42\",\"next\":\"brand new pass 7\"}")
+                .getResponse().getStatus()).isEqualTo(200);
+        assertThat(login("ada@example.com", "correct horse 42").getResponse().getStatus()).isEqualTo(401);
+        assertThat(login("ada@example.com", "brand new pass 7").getResponse().getStatus()).isEqualTo(200);
+        mvc.perform(post("/api/auth/password").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void exportHasTheAccountAndCreditHistoryButNeverTheHash() throws Exception {
+        MockHttpSession session = sessionOf(register("Ada", "ada@example.com", "correct horse 42"));
+        MvcResult r = mvc.perform(get("/api/auth/export").session(session)).andReturn();
+        assertThat(r.getResponse().getStatus()).isEqualTo(200);
+        assertThat(r.getResponse().getHeader("Content-Disposition")).contains("bugsmith-my-data.json");
+        String body = r.getResponse().getContentAsString();
+        assertThat(body).contains("\"email\":\"ada@example.com\"").contains("\"kind\":\"SIGNUP\"")
+                .doesNotContain("$2").doesNotContain("passwordHash");
+        mvc.perform(get("/api/auth/export")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void deleteNeedsThePasswordAndRemovesEverything() throws Exception {
+        MockHttpSession admin = sessionOf(register("Ada", "ada@example.com", "correct horse 42"));   // first account: admin
+        MockHttpSession bob = sessionOf(register("Bob", "bob@example.com", "correct horse 43"));
+        Long bobId = users.findByEmail("bob@example.com").orElseThrow().getId();
+        assertThat(postJson("/api/auth/delete", bob, "{\"password\":\"nope nope 1\"}").getResponse().getStatus()).isEqualTo(403);
+        // the only admin cannot leave while someone else uses the site
+        assertThat(postJson("/api/auth/delete", admin, "{\"password\":\"correct horse 42\"}").getResponse().getContentAsString())
+                .contains("last_admin");
+        assertThat(postJson("/api/auth/delete", bob, "{\"password\":\"correct horse 43\"}").getResponse().getStatus()).isEqualTo(200);
+        assertThat(users.findByEmail("bob@example.com")).isEmpty();
+        assertThat(ledger.findByUserIdOrderByCreatedAtAscIdAsc(bobId)).isEmpty();    // history went with the account
+        assertThat(bob.isInvalid()).isTrue();                                      // signed out
+        assertThat(login("bob@example.com", "correct horse 43").getResponse().getStatus()).isEqualTo(401);
+        // alone now, the admin may delete their own account
+        assertThat(postJson("/api/auth/delete", admin, "{\"password\":\"correct horse 42\"}").getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void adminCanResetAForgottenPasswordToAOneTimePassword() throws Exception {
+        MockHttpSession admin = sessionOf(register("Ada", "ada@example.com", "correct horse 42"));
+        MockHttpSession bob = sessionOf(register("Bob", "bob@example.com", "correct horse 43"));
+        Long bobId = users.findByEmail("bob@example.com").orElseThrow().getId();
+        for (int i = 0; i < 5; i++) login("bob@example.com", "wrong password 9");          // Bob is locked out
+        assertThat(login("bob@example.com", "correct horse 43").getResponse().getStatus()).isEqualTo(423);
+        assertThat(postJson("/api/admin/users/" + bobId + "/reset-password", bob, "{}").getResponse().getStatus()).isEqualTo(403);
+        String body = postJson("/api/admin/users/" + bobId + "/reset-password", admin, "{}").getResponse().getContentAsString();
+        String temporary = body.replaceAll(".*\"temporaryPassword\":\"([^\"]+)\".*", "$1");
+        assertThat(temporary).hasSize(14);
+        assertThat(login("bob@example.com", "correct horse 43").getResponse().getStatus()).isEqualTo(401);
+        assertThat(login("bob@example.com", temporary).getResponse().getStatus()).isEqualTo(200);    // unlocked, new password works
+        assertThat(users.findByEmail("bob@example.com").orElseThrow().getPasswordHash()).doesNotContain(temporary);
     }
 }
