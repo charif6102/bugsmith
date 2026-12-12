@@ -25,6 +25,8 @@ export function AdminPage() {
   const [byPlan, setByPlan] = React.useState<Record<string, number>>({});
   const [upgrades, setUpgrades] = React.useState<UpgradeRow[]>([]);
   const [grant, setGrant] = React.useState<Record<number, string>>({});
+  const [query, setQuery] = React.useState("");
+  const [planFilter, setPlanFilter] = React.useState("ALL");
 
   const load = React.useCallback(async () => {
     try {
@@ -75,7 +77,17 @@ export function AdminPage() {
 
       <Card className="gap-3">
         <CardHeader><CardTitle>{t("admin.accounts")}</CardTitle><CardDescription>{t("admin.accountsLede")}</CardDescription></CardHeader>
-        <CardContent>
+        <CardContent className="grid gap-4">
+          <div className="flex flex-wrap gap-2">
+            <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("admin.search")} aria-label={t("admin.search")} className="sm:max-w-xs" />
+            <Select value={planFilter} onValueChange={setPlanFilter}>
+              <SelectTrigger className="w-auto min-w-40" aria-label={t("account.plan")}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">{t("admin.allPlans")}</SelectItem>
+                {(plans?.plans ?? []).map((p) => <SelectItem key={p.code} value={p.code}>{t(`plan.${p.code}` as Key)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
           {!users ? <Skeleton className="h-40" /> : (
             <Table>
               <TableHeader>
@@ -86,7 +98,8 @@ export function AdminPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {users.map((u) => (
+                {users.filter((u) => (planFilter === "ALL" || u.plan === planFilter)
+                  && (!query.trim() || `${u.name} ${u.email}`.toLowerCase().includes(query.trim().toLowerCase()))).map((u) => (
                   <TableRow key={u.id}>
                     <TableCell className="py-3">
                       <span className="flex items-center gap-1.5 font-medium">{u.name}

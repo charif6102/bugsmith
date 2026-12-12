@@ -9,6 +9,8 @@ const CODE = /\.(py|js|mjs|cjs|jsx|ts|mts|cts|tsx)$/i;
 const SKIP_DIRS = new Set(["__MACOSX", "__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", ".mypy_cache",
   ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "fix_runs", "bugsmith_runs", ".next", ".turbo", "coverage"]);
 
+const MAX_ZIP_BYTES = 200 * 1024 * 1024;
+
 /** Something to read: a picked file, or one entry of a .zip. */
 type Picked = { path: string; size: number; text: () => Promise<string> };
 const fromFile = (file: File, path: string): Picked => ({ path, size: file.size, text: () => file.text() });
@@ -28,6 +30,8 @@ async function expandZips(name: string, picked: Picked[], blobs: Map<string, Blo
   const out = picked.filter((p) => !zips.includes(p));
   let zipName = "";
   for (const z of zips) {
+    // a project's source fits in far less; a bigger archive is mostly dependencies or media, and would freeze the tab
+    if (blobs.get(z.path)!.size > MAX_ZIP_BYTES) throw new Error("zip_too_large");
     const { unzip } = await import("./unzip");
     const entries = (await unzip(blobs.get(z.path)!)).filter((e) => !e.path.split("/").some((part) => SKIP_DIRS.has(part)));
     const { top, picked: inside } = stripTop(entries);

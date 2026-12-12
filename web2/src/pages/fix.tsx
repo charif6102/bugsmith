@@ -89,8 +89,8 @@ function UploadBox({ limits, onFiles }: { limits: Limits; onFiles: (name: string
       const { name, picked } = await source;
       const { files, skipped } = await readPicked(picked, limits);
       onFiles(name, files, skipped);
-    } catch {
-      toast.error(t("fix.zipError"));
+    } catch (e) {
+      toast.error(t(String((e as Error)?.message) === "zip_too_large" ? "fix.zipTooLarge" : "fix.zipError"));
     } finally {
       setReading(false);
     }
