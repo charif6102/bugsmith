@@ -51,6 +51,9 @@ jobs:
       - name: Site unit tests (diff, highlighter, zip in and out, uploads, prices)
         working-directory: web2
         run: npm test
+      - name: Known vulnerabilities in the site's libraries (high or critical)
+        working-directory: web2
+        run: npm audit --omit=dev --audit-level=high
       - name: Gateway tests (after the build, so caching and compression are tested on real files)
         run: node --test gateway/test/*.test.mjs
 
