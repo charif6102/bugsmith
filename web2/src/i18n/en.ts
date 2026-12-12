@@ -339,6 +339,7 @@ export const en = {
   "fix.started": "{files} file(s) sent. The AI is starting.",
   "fix.back": "Fix something else",
   "fix.liveHint": "Usually 20 seconds to 2 minutes. You can leave this page and come back.",
+  "fix.progress": "Step {n} of at most {max}",
   "fix.testsPass": "Checked: your tests pass",
   "fix.notSureHint": "There were no tests the AI could run, so read the change before you use it.",
   "fix.meta": "{files} file(s) changed in {steps} steps",

@@ -341,6 +341,7 @@ export const es: Dict = {
   "fix.started": "{files} archivo(s) enviado(s). La IA está empezando.",
   "fix.back": "Corregir otra cosa",
   "fix.liveHint": "Suele tardar de 20 segundos a 2 minutos. Puedes salir de esta página y volver.",
+  "fix.progress": "Paso {n} de {max} como máximo",
   "fix.testsPass": "Comprobado: tus tests pasan",
   "fix.notSureHint": "La IA no encontró tests que ejecutar, así que revisa el cambio antes de usarlo.",
   "fix.meta": "{files} archivo(s) cambiado(s) en {steps} pasos",

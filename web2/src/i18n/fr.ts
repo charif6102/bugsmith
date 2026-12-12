@@ -341,6 +341,7 @@ export const fr: Dict = {
   "fix.started": "{files} fichier(s) envoyé(s). L'IA démarre.",
   "fix.back": "Corriger autre chose",
   "fix.liveHint": "En général de 20 secondes à 2 minutes. Vous pouvez quitter la page et revenir.",
+  "fix.progress": "Étape {n} sur {max} au maximum",
   "fix.testsPass": "Vérifié : vos tests passent",
   "fix.notSureHint": "L'IA n'a trouvé aucun test à lancer, relisez donc la modification avant de l'utiliser.",
   "fix.meta": "{files} fichier(s) modifié(s) en {steps} étapes",

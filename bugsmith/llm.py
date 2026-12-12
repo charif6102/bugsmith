@@ -376,6 +376,8 @@ class ScriptedClient:
         if not tools:  # plain text request (e.g. reflection): don't consume the script
             return LLMResponse(content="- (scripted lessons) re-check every requirement.", tool_calls=[],
                                prompt_tokens=50, completion_tokens=10)
+        # Test-only: BUGSMITH_MOCK_DELAY seconds per step, to try the website's live view on a slow run
+        time.sleep(float(os.environ.get("BUGSMITH_MOCK_DELAY", "0") or 0))
         if self.calls >= len(self.script):
             name, args = "finish", {"summary": "Script exhausted."}
         else:

@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
 import { CodeCompare } from "@/components/code-compare";
 import { PageHead } from "./page-head";
@@ -34,7 +35,8 @@ const MODELS = [
 ] as const;
 
 type Source = "upload" | "paste" | "new";
-type Live = { id: string; lines: { role?: string; text: string }[] };
+type Live = { id: string; lines: { role?: string; text: string }[]; steps: number };
+const MAX_STEPS = 20; // the gateway runs fixes with --max-steps 20
 
 function Gate({ mode, starting }: { mode: "live" | "static"; starting: boolean }) {
   const { t } = useI18n();
@@ -160,7 +162,12 @@ function Answer({ job, files, live }: { job: FixJob; files?: FixFile[]; live?: L
     return (
       <div className="grid gap-3">
         <p className="flex items-center gap-2 font-medium"><Loader2 className="size-4 animate-spin" /> {t("fix.working")} <span className="text-sm font-normal text-muted-foreground"><Elapsed since={job.startedAt} /></span></p>
-        <p className="text-sm text-muted-foreground">{t("fix.liveHint")}</p>
+        <div className="grid gap-1.5">
+          <Progress value={Math.min(95, ((live?.steps ?? 0) / MAX_STEPS) * 100 + 4)} className="h-2" aria-label={t("fix.progress", { n: live?.steps ?? 0, max: MAX_STEPS })} />
+          <p className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
+            <span>{t("fix.progress", { n: live?.steps ?? 0, max: MAX_STEPS })}</span><span>{t("fix.liveHint")}</span>
+          </p>
+        </div>
         <ul className="grid gap-1.5 text-sm" aria-live="polite">
           {!live?.lines.length && <li className="text-muted-foreground">{t("player.waiting")}</li>}
           {live?.lines.map((l, i) => (
@@ -345,7 +352,7 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
   React.useEffect(() => {
     if (!runningId) return;
     es.current?.close();
-    setLive({ id: runningId, lines: [] });
+    setLive({ id: runningId, lines: [], steps: 0 });
     const stream = new EventSource(`api/fix/${runningId}/events`);
     es.current = stream;
     stream.onmessage = (m) => {
@@ -356,7 +363,8 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
         auth.refresh();
         return;
       }
-      const add = (line: { role?: string; text: string }) => setLive((l) => l && l.id === runningId ? { ...l, lines: [...l.lines, line].slice(-14) } : l);
+      const add = (line: { role?: string; text: string }) => setLive((l) => l && l.id === runningId
+        ? { ...l, lines: [...l.lines, line].slice(-14), steps: l.steps + (ev.type === "tool" ? 1 : 0) } : l);
       if (ev.type === "tool") add({ role: ev.role, text: describeStep(ev.tool ?? null, JSON.stringify(ev.args ?? {}), t) });
       else if (ev.type === "review") add({ role: "reviewer", text: ev.verdict === "approve" ? t("step.approve") : t("step.reject") });
     };
