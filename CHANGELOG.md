@@ -12,7 +12,8 @@ Bugsmith becomes a product: people fix their own Python code with it, pay with c
 - Download one fixed file or a .zip; follow-up requests continue from the current code, as a conversation.
 - Live progress (step N of 20), a Stop button with credits refunded, a 10-minute limit, and "It works" /
   "It doesn't work" feedback.
-- The AI cannot finish while a file it edited is not valid Python.
+- The AI cannot finish while a file it edited is not valid Python, and when the project's tests still fail after
+  its change it tries once more with what it learned, at no extra cost.
 
 ### Plans, credits and accounts
 - Free, Pro and Team plans with credits refilled every 30 days; fixes priced by the size of the code.

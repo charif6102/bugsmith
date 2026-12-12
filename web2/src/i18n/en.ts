@@ -342,6 +342,7 @@ export const en = {
   "fix.back": "Fix something else",
   "fix.liveHint": "Usually 20 seconds to 2 minutes. You can leave this page and come back.",
   "fix.progress": "Step {n} of at most {max}",
+  "fix.retry": "Your tests still failed, so the AI is trying once more with what it learned (no extra credits).",
   "fix.testsPass": "Checked: your tests pass",
   "fix.notSureHint": "There were no tests the AI could run, so read the change before you use it.",
   "fix.meta": "{files} file(s) changed in {steps} steps",

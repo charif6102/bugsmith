@@ -103,6 +103,23 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual([e["type"] for e in events if e["type"] in ("attempt", "lessons")],
                          ["attempt", "lessons", "attempt"])
 
+    def test_website_retries_once_when_the_tests_still_fail(self):
+        wrong = ScriptedClient([("replace_in_file", {"path": "pkg/mod.py", "old": "a - b", "new": "a // b"}),
+                                ("finish", {"summary": "fixed?"})])
+        right = ScriptedClient([FIX, ("finish", {"summary": "fixed"})])
+        coach = mock.Mock()
+        coach.chat.return_value = LLMResponse(content="- 2 // 2 is 1, not 4", tool_calls=[], cost=0)
+        res, _ = self.solve({"solo": [wrong, right], "coach": coach}, attempts=2, retry_only_if_tests_fail=True)
+        self.assertEqual(res.attempts_used, 2)
+        self.assertTrue(res.accepted)
+
+    def test_website_does_not_retry_without_a_failing_test_signal(self):
+        (self.ws_path / "tests" / "test_mod.py").unlink()
+        (self.orig / "tests" / "test_mod.py").unlink()
+        quiet = ScriptedClient([("finish", {"summary": "nothing to do"})])
+        res, _ = self.solve({"solo": [quiet, ScriptedClient([FIX])], "coach": mock.Mock()}, attempts=2, retry_only_if_tests_fail=True)
+        self.assertEqual(res.attempts_used, 1)   # nothing changed and no tests: no second guess at the user's expense
+
     def test_best_attempt_is_kept(self):
         good = ScriptedClient([FIX])  # fixes but runs out of steps (never calls finish)
         bad = ScriptedClient([("write_file", {"path": "pkg/mod.py", "content": "def add(a, b):\n    return 0\n"}),

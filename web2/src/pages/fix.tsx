@@ -380,6 +380,11 @@ export function FixPage({ mode, starting }: { mode: "live" | "static"; starting:
       }
       const add = (line: { role?: string; text: string }) => setLive((l) => l && l.id === runningId
         ? { ...l, lines: [...l.lines, line].slice(-14), steps: l.steps + (ev.type === "tool" ? 1 : 0) } : l);
+      if (ev.type === "attempt" && (ev.attempt ?? 1) > 1) {
+        // the project's tests still failed: the AI tries once more, with what it learned
+        setLive((l) => l && l.id === runningId ? { ...l, steps: 0, lines: [...l.lines, { role: "reviewer", text: t("fix.retry") }].slice(-14) } : l);
+        return;
+      }
       if (ev.type === "tool") add({ role: ev.role, text: describeStep(ev.tool ?? null, JSON.stringify(ev.args ?? {}), t) });
       else if (ev.type === "review") add({ role: "reviewer", text: ev.verdict === "approve" ? t("step.approve") : t("step.reject") });
     };

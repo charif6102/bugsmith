@@ -37,6 +37,8 @@ class SolveConfig:
     max_cost: float | None = None
     verbose: bool = True
     context: str = ""  # website mode: project map + relevant files, given to the agent up front
+    # Website mode: try again only when the project's own tests show the fix did not work
+    retry_only_if_tests_fail: bool = False
 
 
 @dataclass
@@ -241,6 +243,8 @@ class Solver:
             if self.cfg.max_cost is not None and out.cost > self.cfg.max_cost:
                 out.error = f"cost budget ${self.cfg.max_cost} exceeded"
                 break
+            if self.cfg.retry_only_if_tests_fail and not (test_dir and changed and not tests_ok):
+                break  # no tests, or nothing changed: another try would only guess again
             if n < self.cfg.attempts:
                 lessons = self._reflect(issue, out.trajectory[start:], signals, out)
 

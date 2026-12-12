@@ -82,6 +82,7 @@ site that can be hosted on GitHub Pages.
   throwaway container with no network, no Linux capabilities, a non-root user, a read-only file system and limits on
   memory, CPU, processes and time. If Docker is missing, nothing runs. CI proves these limits on a real Docker engine.
 - The AI cannot hand back code that does not parse: its "done" is refused until every edited Python file compiles.
+  When the project's tests still fail after its change, it tries once more with what it learned, at no extra cost.
 - Starting fixes is rate-limited per address (12 a minute), the whole API too (600 a minute).
 - Uploaded code is deleted after 30 days (`BUGSMITH_FIX_RETENTION_DAYS`).
 - People can **change their password, download all their data and delete their account** (with their uploaded

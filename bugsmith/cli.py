@@ -262,6 +262,8 @@ def cmd_fix(args: argparse.Namespace) -> None:
         from .context import project_context
         cfg.context = project_context(target, issue)
         cfg.planner_steps, cfg.reviewer_steps, cfg.review_rounds = 8, 8, 1
+        # If the project's tests still fail after the change, one more try with what was learned
+        cfg.attempts, cfg.retry_only_if_tests_fail = max(cfg.attempts, 2), True
     started = time.time()
     solver = Solver(ClientFactory(model, _T(), _role_models(args)), cfg, on_event=on_event)
     res = solver.solve(Workspace(target), issue, reset=lambda: reset_repo(original, target),
