@@ -1,8 +1,12 @@
-# 🔨 Bugsmith: does your AI really fix bugs?
+# 🔨 Bugsmith: AI that fixes your Python bugs, and proves it
 
 [![CI](https://github.com/charif6102/bugsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/charif6102/bugsmith/actions/workflows/ci.yml) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![react](https://img.shields.io/badge/React%2019-shadcn%2Fui-black) ![spring](https://img.shields.io/badge/Spring%20Boot%203-Spring%20Security-6db33f) ![tasks](https://img.shields.io/badge/benchmark-15%20bugs%20·%20112%20hidden%20tests-orange) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**AI coding assistants often say "fixed!" when the bug is still there. Bugsmith measures how often they are right.**
+**Upload a Python project, say what is wrong, and get the fix back:** the AI finds the cause, edits the code and runs
+your tests, then shows every change side by side before you download it, and you can keep asking for changes.
+Credits by plan, accounts in PostgreSQL, a Docker sandbox for running strangers' code, and English, French and Spanish.
+
+**And because AI assistants often say "fixed!" when the bug is still there, Bugsmith measures how often they are right.**
 It gives an LLM a bug report and a codebase it has never seen. The agent explores the code, reproduces the
 bug, patches it and runs the tests, entirely on its own: alone, as a **team** (planner → coder → adversarial
 reviewer), or retrying with **Reflexion-style self-critique**. Then **hidden tests it never saw** grade the fix.
@@ -72,6 +76,16 @@ site that can be hosted on GitHub Pages.
 - Credits can only be charged through the user's own session. Refunds need a secret shared by the gateway and Spring Boot, and a fresh secret is made at every start.
 - Each "Fix my code" job is visible only to the user who started it. Uploaded file paths are checked (no `..`, no absolute paths, no hidden tool folders) before anything is written.
 - Strict **Content-Security-Policy** and security headers; the site loads no third-party scripts, fonts or trackers.
+- **Uploaded code never sees the server's secrets**: when the AI runs a user's tests, the process gets only a short list of
+  harmless environment variables, never API keys, database passwords or tokens.
+- **Sandbox** for servers that accept code from strangers: with `BUGSMITH_SANDBOX=docker`, every test run happens in a
+  throwaway container with no network, no Linux capabilities, a non-root user, a read-only file system and limits on
+  memory, CPU, processes and time. If Docker is missing, nothing runs. CI proves these limits on a real Docker engine.
+- The AI cannot hand back code that does not parse: its "done" is refused until every edited Python file compiles.
+- Starting fixes is rate-limited per address (12 a minute), the whole API too (600 a minute).
+- Uploaded code is deleted after 30 days (`BUGSMITH_FIX_RETENTION_DAYS`).
+- People can **change their password, download all their data and delete their account** (with their uploaded
+  code) from the Account page, as the GDPR requires for users in the EU.
 
 ### Run the website
 
@@ -90,8 +104,48 @@ stop_web.bat                       # stops them
 cd web2 && npm install && npm run build && cd ..
 node gateway/server.mjs            # http://127.0.0.1:4280
 cd analytics && mvn spring-boot:run   # accounts + rankings on :4290 (Java 17+)
-docker compose up --build          # PostgreSQL + both services in containers (live runs need Python)
+docker compose up --build          # everything in containers, see "Deploy to a server" below
 ```
+
+### Deploy to a server
+
+`docker compose up -d --build` starts PostgreSQL, Spring Boot and the website (React site, Node gateway and the Python
+engine in one image). Put the secrets in a `.env` file next to `docker-compose.yml` (it is never committed):
+
+```bash
+BUGSMITH_DB_PASSWORD=a-long-random-password
+BUGSMITH_INTERNAL_TOKEN=another-long-random-value
+NVIDIA_API_KEY=nvapi-...           # the AI used by "Fix my code"
+BUGSMITH_ADMIN_EMAIL=you@example.com
+```
+
+The web container is read-only, has no Linux capabilities and keeps fixes and results in volumes. Put a reverse proxy
+with HTTPS in front of port 4280 (Caddy, nginx or a cloud load balancer) and set `BUGSMITH_TRUST_PROXY=1` so rate
+limits see the real client address. CI builds and starts this whole stack on every change.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `BUGSMITH_SANDBOX` | `local` | `docker`: run users' code in locked-down containers (use on any public server); `auto`: Docker if available |
+| `BUGSMITH_SANDBOX_IMAGE` | `python:3.12-slim` | Image for the sandbox; build your own on top of it to offer packages such as numpy |
+| `BUGSMITH_FIX_RETENTION_DAYS` | `30` | Days before uploaded code and fixes are deleted |
+| `BUGSMITH_FIX_TIME_LIMIT_MS` | `600000` | A fix is stopped (and refunded) after this time |
+| `BUGSMITH_RATE_LIMITS` | on | `off` disables the per-address limits (load tests only) |
+| `BUGSMITH_TRUST_PROXY` | `0` | `1` behind a reverse proxy, to read the client address from `X-Forwarded-For` |
+| `BUGSMITH_METRICS_TOKEN` | none | Bearer token for `/api/metrics`; without it, only this machine can read the metrics |
+| `BUGSMITH_ADMIN_EMAIL` | none | This account becomes admin when it signs up (otherwise the first account does) |
+
+### Operate it
+
+- **Health**: `GET /api/health` (gateway, accounts service, sandbox mode). Both containers have health checks.
+- **Metrics**: `GET /api/metrics` in Prometheus format: requests by status, fixes started/finished/failed and their
+  total time, fixes running now, rate-limited requests, uptime.
+- **Backups**: `backup_database.bat` saves the database to `backups\` and keeps the 14 newest copies;
+  `restore_database.bat` puts one back after you type YES (it saves a safety copy first). On a server:
+  `docker compose exec db pg_dump -U bugsmith bugsmith > backup.sql`.
+- **Start time**: Spring Boot runs from a packaged jar with lazy beans and class-data sharing, ready for sign-in in
+  about 5 seconds (measured in CI).
+- **Updates**: the site's files have content hashes, so browsers cache them for a year; a tab left open during an
+  update reloads itself once when it needs a page that changed.
 
 ## Results
 
@@ -286,7 +340,9 @@ pip install -e .                             # optional: adds a `bugsmith` comma
 
 ## Roadmap
 
-- [ ] Docker sandbox and a subset of SWE-bench Lite (real GitHub issues)
+- [x] Docker sandbox for running users' code
+- [ ] Card payments (Stripe) instead of admin-approved upgrades
+- [ ] A subset of SWE-bench Lite (real GitHub issues)
 - [ ] pass@k with temperature sampling plus a model-based patch selector
 - [ ] repository map (tree-sitter-style symbol index) for large codebases
 
