@@ -37,6 +37,29 @@ class ContextTest(unittest.TestCase):
         root = make({"a.py": "x = 1\n", "b.js": "const y = 2;\n\n", "c.ts": "let z: number = 3;\n", "d.md": "text\n"})
         self.assertEqual(code_lines(root), 3)
 
+    def test_pytest_style_tests_are_really_run(self):
+        from unittest import mock
+        from bugsmith import tools
+        files = {"calc.py": "def add(a, b):\n    return a - b\n",
+                 "tests/test_calc.py": "from calc import add\n\ndef test_add():\n    assert add(2, 2) == 4\n\n"
+                                       "def test_needs_fixture(tmp_path):\n    pass\n",
+                 "tests/test_empty.py": "# no tests here\n"}
+        root = make(files)
+        # the built-in runner, as on a server without pytest
+        with mock.patch.object(tools.sandbox, "run", wraps=tools.sandbox.run) as run:
+            run.side_effect = lambda r, a, t: (tools.sandbox.Ran(1, "No module named pytest") if a == ["-c", "import pytest"]
+                                               else tools.sandbox.run_program(r, "python", a, t))
+            self.assertEqual(tools.run_project_tests(root, 60)[:2], (True, False))   # the bug is caught
+            (root / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+            has, ok, out = tools.run_project_tests(root, 60)
+        self.assertEqual((has, ok), (True, True))
+        self.assertIn("1 passed, 0 failed, 1 skipped", out)
+
+    def test_test_files_without_tests_count_as_no_tests(self):
+        from bugsmith.tools import run_project_tests
+        root = make({"app.py": "x = 1\n", "test_app.py": "import app\n"})
+        self.assertEqual(run_project_tests(root, 60)[0], False)
+
     def test_find_tests_anywhere(self):
         self.assertEqual(find_tests(make({"tests/test_a.py": ""})), "tests")
         self.assertEqual(find_tests(make({"app.py": "", "test_app.py": ""})), ".")

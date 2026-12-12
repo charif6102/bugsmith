@@ -59,6 +59,71 @@ def run_unittest(root: Path, start_dir: str, timeout: int = 60, pattern: str = "
     return ran.returncode == 0, ran.output
 
 
+# Runs a project's Python tests without needing pytest: unittest classes and pytest-style test functions
+# (functions without arguments; ones that need pytest fixtures are skipped). Exit codes follow pytest:
+# 0 passed, 1 failed, 5 no tests ran. Passed to "python -c" with the folder to search as argument.
+PY_TEST_RUNNER = r"""
+import importlib, importlib.util, inspect, pathlib, sys, traceback, unittest
+root = pathlib.Path('.').resolve()
+sys.path.insert(0, str(root))
+start = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+skip = {'venv', '.venv', 'env', 'node_modules', '__pycache__', '.git', '_hidden'}
+files = sorted(p for p in start.rglob('*.py')
+               if (p.name.startswith('test') or p.name.endswith('_test.py')) and not skip & set(p.parts))
+passed = failed = skipped = 0
+for f in files:
+    name = '.'.join(f.with_suffix('').parts)
+    try:
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            spec = importlib.util.spec_from_file_location(name, f)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+    except Exception:
+        failed += 1
+        print(f'ERROR importing {f}')
+        traceback.print_exc()
+        continue
+    suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+    if suite.countTestCases():
+        r = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
+        bad = len(r.failures) + len(r.errors)
+        failed += bad
+        skipped += len(r.skipped)
+        passed += r.testsRun - bad - len(r.skipped)
+    for fname, fn in sorted(vars(mod).items()):
+        if fname.startswith('test') and inspect.isfunction(fn) and fn.__module__ == mod.__name__:
+            if inspect.signature(fn).parameters:
+                skipped += 1
+                print(f'SKIPPED {f}::{fname} (needs pytest fixtures)')
+                continue
+            try:
+                fn()
+                passed += 1
+            except Exception:
+                failed += 1
+                print(f'FAILED {f}::{fname}')
+                traceback.print_exc()
+print(f'{passed} passed, {failed} failed, {skipped} skipped')
+sys.exit(1 if failed else 5 if passed == 0 else 0)
+"""
+
+
+def run_python_tests(root: Path, start_dir: str, timeout: int = 60) -> tuple[bool, bool, str]:
+    """A project's Python tests: with pytest when the project's Python has it, else the built-in runner.
+    Returns (tests_ran, passed, output)."""
+    has_pytest = sandbox.run(root, ["-c", "import pytest"], 20).returncode == 0
+    args = ["-m", "pytest", "-q", "-p", "no:cacheprovider", start_dir] if has_pytest else ["-c", PY_TEST_RUNNER, start_dir]
+    ran = sandbox.run(root, args, timeout)
+    if ran.timed_out:
+        return True, False, f"TIMEOUT: tests did not finish within {timeout}s (infinite loop?)"
+    if ran.returncode == 5:
+        return False, True, ran.output   # test files, but no test in them
+    return True, ran.returncode == 0, ran.output
+
+
 def find_tests(root: Path) -> str | None:
     """Where unittest should look: ``tests/`` when it exists, else the project root if it has test files."""
     if (root / "tests").is_dir():
@@ -89,8 +154,9 @@ def run_project_tests(root: Path, timeout: int = 60) -> tuple[bool, bool, str]:
     Returns (has_tests, passed, output)."""
     start = find_tests(root)
     if start is not None:
-        passed, output = run_unittest(root, start, timeout)
-        return True, passed, output
+        ran, passed, output = run_python_tests(root, start, timeout)
+        if ran:
+            return True, passed, output
     js = find_js_tests(root)
     if js and sandbox.node_available():
         args = ["--test"]
