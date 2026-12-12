@@ -62,6 +62,7 @@ public class AppUser {
     public Instant getLockedUntil() { return lockedUntil; }
 
     public void setRole(Role role) { this.role = role; }
+    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
     public void setPlanCode(String planCode) { this.planCode = planCode; }
     public void setCreditsRemaining(int credits) {
         if (credits < 0) throw new IllegalArgumentException("credits cannot be negative");

@@ -7,6 +7,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHead } from "./page-head";
+import { AccountPrivacy } from "@/components/account-privacy";
 import { useAuth } from "@/auth/auth";
 import { useI18n, type Key } from "@/i18n";
 import { loadAccount } from "@/lib/api";
@@ -83,6 +84,7 @@ export function AccountPage() {
               </Table>
             </CardContent>
           </Card>
+          <AccountPrivacy />
         </div>
       )}
     </div>

@@ -8,4 +8,6 @@ public interface UpgradeRequestRepository extends JpaRepository<UpgradeRequest, 
     Optional<UpgradeRequest> findByUserIdAndStatus(Long userId, UpgradeRequest.Status status);
 
     List<UpgradeRequest> findByStatusOrderByCreatedAtAsc(UpgradeRequest.Status status);
+
+    List<UpgradeRequest> findByUserIdOrderByCreatedAtAsc(Long userId);
 }

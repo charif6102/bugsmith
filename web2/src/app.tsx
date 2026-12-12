@@ -3,6 +3,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SiteHeader } from "@/components/site-header";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { I18nProvider, useI18n } from "@/i18n";
 import { AuthProvider } from "@/auth/auth";
 import { HomePage } from "@/pages/home";
@@ -105,7 +106,7 @@ function Shell() {
         {t("common.skip")}
       </a>
       <SiteHeader route={route} mode={boot?.mode ?? "static"} />
-      <main id="main" className="mx-auto max-w-7xl px-4 sm:px-6"><React.Suspense fallback={loading}>{page}</React.Suspense></main>
+      <main id="main" className="mx-auto max-w-7xl px-4 sm:px-6"><ErrorBoundary resetKey={route}><React.Suspense fallback={loading}>{page}</React.Suspense></ErrorBoundary></main>
       <footer className="mx-auto max-w-7xl border-t px-4 py-8 text-sm text-muted-foreground sm:px-6">
         <p>{t("footer.text")}</p>
         {ov?.generated && <p>{t("footer.generated", { date: new Date(ov.generated.replace(" ", "T")).toLocaleDateString(lang, { dateStyle: "long" }) })}</p>}
@@ -117,8 +118,10 @@ function Shell() {
 
 export function App() {
   return (
-    <I18nProvider>
-      <TooltipProvider><Shell /></TooltipProvider>
-    </I18nProvider>
+    <ErrorBoundary>
+      <I18nProvider>
+        <TooltipProvider><Shell /></TooltipProvider>
+      </I18nProvider>
+    </ErrorBoundary>
   );
 }

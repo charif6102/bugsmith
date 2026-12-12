@@ -25,6 +25,12 @@ public class AuthController {
     public record LoginRequest(String email, String password) {
     }
 
+    public record PasswordRequest(String current, String next) {
+    }
+
+    public record DeleteRequest(String password) {
+    }
+
     public record UserView(Long id, String name, String email, String role, String plan, int credits,
                            Instant creditsResetAt, Instant createdAt) {
         public static UserView of(AppUser u) {
@@ -37,13 +43,15 @@ public class AuthController {
     private final AppUserRepository users;
     private final SecurityContextRepository contexts;
     private final dev.bugsmith.analytics.billing.CreditService credits;
+    private final AccountService account;
 
     public AuthController(AuthService auth, AppUserRepository users, SecurityContextRepository contexts,
-                          dev.bugsmith.analytics.billing.CreditService credits) {
+                          dev.bugsmith.analytics.billing.CreditService credits, AccountService account) {
         this.auth = auth;
         this.users = users;
         this.contexts = contexts;
         this.credits = credits;
+        this.account = account;
     }
 
     @PostMapping("/register")
@@ -73,6 +81,30 @@ public class AuthController {
         if (session != null) session.invalidate();
         SecurityContextHolder.clearContext();
         return Map.of("ok", true);
+    }
+
+    @PostMapping("/password")
+    public Map<String, Object> changePassword(@RequestBody PasswordRequest body, Authentication authentication) {
+        account.changePassword(authentication.getName(), body.current(), body.next());
+        return Map.of("ok", true);
+    }
+
+    /** Everything stored about the signed-in person, as a JSON file to keep. */
+    @GetMapping("/export")
+    public ResponseEntity<Map<String, Object>> export(Authentication authentication) {
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"bugsmith-my-data.json\"")
+                .body(account.export(authentication.getName()));
+    }
+
+    /** Deletes the account after the password is confirmed, and signs out. */
+    @PostMapping("/delete")
+    public Map<String, Object> delete(@RequestBody DeleteRequest body, Authentication authentication, HttpServletRequest req) {
+        AppUser gone = account.delete(authentication.getName(), body.password());
+        HttpSession session = req.getSession(false);
+        if (session != null) session.invalidate();
+        SecurityContextHolder.clearContext();
+        return Map.of("ok", true, "id", gone.getId(), "email", gone.getEmail());
     }
 
     /** Stores the signed-in user in a new session id (prevents session fixation). */

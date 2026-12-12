@@ -77,6 +77,11 @@ export const login = (email: string, password: string) =>
 export const register = (name: string, email: string, password: string) =>
   request<{ user: User }>("api/auth/register", { method: "POST", body: JSON.stringify({ name, email, password }) }).then((r) => r.user);
 export const logout = () => request<unknown>("api/auth/logout", { method: "POST" });
+export const changePassword = (current: string, next: string) =>
+  request<{ ok: boolean }>("api/auth/password", { method: "POST", body: JSON.stringify({ current, next }) });
+export const exportMyData = () => request<Record<string, unknown>>("api/auth/export");
+export const deleteAccount = (password: string) =>
+  request<{ ok: boolean }>("api/auth/delete", { method: "POST", body: JSON.stringify({ password }) });
 
 // ---- live runs (signed-in users only)
 export const startRun = (body: Record<string, unknown>) =>

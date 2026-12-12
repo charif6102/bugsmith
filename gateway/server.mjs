@@ -127,9 +127,14 @@ export function rateLimited(ip, now = Date.now(), limit = 10, windowMs = 60_000)
   return recent.length > limit;
 }
 
+/** Everything a password unlocks gets the strict limit: sign-in, sign-up, password change, account deletion. */
+const PASSWORD_ROUTES = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/password", "/api/auth/delete"]);
+
 async function forwardAuth(req, res, p) {
-  if (req.method === "POST" && (p === "/api/auth/login" || p === "/api/auth/register")
+  if (req.method === "POST" && PASSWORD_ROUTES.has(p)
       && rateLimited(clientIp(req))) { metrics.rateLimited += 1; return json(res, { error: "too_many_requests" }, 429); }
+  // Deleting an account also deletes the code that person uploaded; their data export includes their fixes.
+  const who = (p === "/api/auth/delete" && req.method === "POST") || p === "/api/auth/export" ? await currentUser(req) : null;
   const body = ["POST", "PATCH", "PUT"].includes(req.method) ? JSON.stringify(await readBody(req, 10_000)) : undefined;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -138,10 +143,19 @@ async function forwardAuth(req, res, p) {
       method: req.method, body, signal: ctrl.signal, redirect: "manual",
       headers: { "Content-Type": "application/json", "x-bugsmith-hop": "1", ...(req.headers.cookie ? { Cookie: req.headers.cookie } : {}) },
     });
-    const text = await r.text();
+    let text = await r.text();
     const extra = {};
     const cookies = r.headers.getSetCookie?.() ?? [];
     if (cookies.length) extra["Set-Cookie"] = cookies;
+    if (who && r.ok && p === "/api/auth/delete") forgetFixes(who);
+    if (who && r.ok && p === "/api/auth/export") {
+      const data = JSON.parse(text);
+      data.fixes = [...fixes.values()].filter((f) => owns(who, f)).map(({ id, name, issue, model, strategy, startedAt, status, charged, result, feedback, parent }) =>
+        ({ id, name, request: issue, model, strategy, startedAt: new Date(startedAt).toISOString(), status, credits: charged,
+          changedFiles: result?.files ?? [], aiSummary: result?.summary ?? null, feedback, followUpOf: parent }));
+      text = JSON.stringify(data, null, 2);
+      extra["Content-Disposition"] = 'attachment; filename="bugsmith-my-data.json"';
+    }
     return send(res, r.status, text || "{}", "application/json; charset=utf-8", extra);
   } catch {
     return json(res, { error: "auth_unavailable" }, 503);
@@ -467,6 +481,15 @@ async function continueFix(req, parent, body, user) {
     name: parent.name, issue: message, prompt, model, strategy, lines: dirPyLines(after), fileCount: parent.fileCount, parent,
     prepare: (project) => fs.cpSync(after, project, { recursive: true }),
   });
+}
+
+/** Removes every fix (and the uploaded code) of a deleted account. Running fixes are stopped first. */
+function forgetFixes(user) {
+  for (const f of [...fixes.values()].filter((j) => owns(user, j))) {
+    f.proc?.kill();
+    fs.rmSync(path.join(FIX_DIR, f.id), { recursive: true, force: true });
+    fixes.delete(f.id);
+  }
 }
 
 function recordFeedback(job, body) {

@@ -39,6 +39,8 @@ function fakeSpring(startCredits = { 1: 20, 2: 20 }) {
         return j(200, { refunded: b.amount });
       }
       if (req.url.startsWith("/api/billing/me")) return who ? j(200, { user: who }) : j(401, {});
+      if (req.url === "/api/auth/export") return who ? j(200, { account: { email: who.email } }) : j(401, {});
+      if (req.url === "/api/auth/delete") return !who ? j(401, {}) : b.password === "right password 1" ? j(200, { ok: true }) : j(403, { error: "wrong_password" });
       j(404, {});
     });
   });
@@ -198,3 +200,25 @@ test("credits: paid models are charged, too few credits or the wrong plan is ref
   const direct = await call(base, "/api/billing/charge", { method: "POST", body: { cost: -50 } });
   assert.equal(direct.status, 403); // the browser can never call charge or refund itself
 });
+
+test("deleting an account deletes the code that person uploaded; the export lists their fixes", async (t) => {
+  const { server } = fakeSpring();
+  server.listen(0);
+  const { base, proc } = await startGateway({ ANALYTICS_URL: `http://127.0.0.1:${server.address().port}` });
+  t.after(() => { proc.kill(); server.close(); });
+  const r = await call(base, "/api/fix", { method: "POST", body: { name: "mine", files: [{ path: "a.py", content: "x = 1\n" }], issue: "Please look at this code.", model: "mock/noop" } });
+  const { id } = await r.json();
+  await waitFor(base, id);
+  const exported = await (await call(base, "/api/auth/export")).json();
+  assert.equal(exported.account.email, "ada@example.com");
+  const mine = exported.fixes.find((f) => f.id === id);
+  assert.deepEqual([mine.name, mine.request], ["mine", "Please look at this code."]);
+  assert.equal((await (await call(base, "/api/auth/export", { cookie: "bob" })).json()).fixes.length, 0);
+
+  assert.equal((await call(base, "/api/auth/delete", { method: "POST", body: { password: "wrong" } })).status, 403);
+  assert.ok(fs.existsSync(path.join(root, "fix_runs", id)));           // nothing removed on a wrong password
+  assert.equal((await call(base, "/api/auth/delete", { method: "POST", body: { password: "right password 1" } })).status, 200);
+  assert.equal(fs.existsSync(path.join(root, "fix_runs", id)), false);
+  assert.equal((await (await call(base, "/api/fix")).json()).fixes.length, 0);
+});
+
