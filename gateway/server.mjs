@@ -45,7 +45,12 @@ const SECURITY_HEADERS = {
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
   + "connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const send = (res, code, body, type = "application/json; charset=utf-8", extra = {}) => {
-  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
+  let buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
+  // Large JSON answers (the benchmark overview is 65 KB) shrink about 4 times with gzip.
+  if (type.startsWith("application/json") && buf.length > 1400 && !extra["Content-Encoding"] && /\bgzip\b/.test(res.acceptEncoding || "")) {
+    buf = zlib.gzipSync(buf, { level: 6 });
+    extra = { ...extra, "Content-Encoding": "gzip", Vary: "Accept-Encoding" };
+  }
   res.writeHead(code, { "Content-Type": type, "Content-Length": buf.length, "Cache-Control": "no-store",
     ...SECURITY_HEADERS, ...(type.startsWith("text/html") ? { "Content-Security-Policy": CSP } : {}), ...extra });
   res.end(buf);
@@ -517,6 +522,7 @@ export async function handle(req, res) {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
   res.on("finish", () => countRequest(res.statusCode));
+  res.acceptEncoding = String(req.headers["accept-encoding"] || "");
   try {
     if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) return json(res, { error: "cross_origin" }, 403);
     const rule = process.env.BUGSMITH_RATE_LIMITS === "off" ? null : rateRule(req, p);

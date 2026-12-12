@@ -131,3 +131,17 @@ test("admin statistics summarise outcomes, speed and feedback", () => {
   assert.deepEqual(stats.models[0], { model: "nim:auto", n: 4 });
 });
 
+test("large JSON answers are compressed for browsers that accept it", async (t) => {
+  const { base, proc } = await startGateway();
+  t.after(() => proc.kill());
+  const zipped = await fetch(base + "/api/overview", { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(zipped.headers.get("content-encoding"), "gzip");
+  const data = await zipped.json();                       // fetch unzips it
+  assert.ok(Array.isArray(data.runs));
+  const plain = await new Promise((resolve) => {          // a client that does not accept gzip gets plain JSON
+    import("node:http").then(({ default: http }) => http.get(base + "/api/overview", { headers: { "Accept-Encoding": "identity" } },
+      (res) => { res.resume(); resolve(res.headers["content-encoding"] ?? "none"); }));
+  });
+  assert.equal(plain, "none");
+});
+
