@@ -5,17 +5,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SiteHeader } from "@/components/site-header";
 import { I18nProvider, useI18n } from "@/i18n";
 import { AuthProvider } from "@/auth/auth";
-import { AuthPage } from "@/auth/auth-page";
 import { HomePage } from "@/pages/home";
-import { ReplaysPage, type Pick } from "@/pages/replays";
-import { ResultsPage } from "@/pages/results";
-import { ComparePage } from "@/pages/compare";
-import { RunPage } from "@/pages/run";
-import { AboutPage } from "@/pages/about";
-import { FixPage } from "@/pages/fix";
-import { PricingPage } from "@/pages/pricing";
-import { AccountPage } from "@/pages/account";
-import { AdminPage } from "@/pages/admin";
+import type { Pick } from "@/pages/replays";
+
+// Every page but the home page is downloaded when first opened, so the first visit stays light.
+const AuthPage = React.lazy(() => import("@/auth/auth-page").then((x) => ({ default: x.AuthPage })));
+const ReplaysPage = React.lazy(() => import("@/pages/replays").then((x) => ({ default: x.ReplaysPage })));
+const ResultsPage = React.lazy(() => import("@/pages/results").then((x) => ({ default: x.ResultsPage })));
+const ComparePage = React.lazy(() => import("@/pages/compare").then((x) => ({ default: x.ComparePage })));
+const RunPage = React.lazy(() => import("@/pages/run").then((x) => ({ default: x.RunPage })));
+const AboutPage = React.lazy(() => import("@/pages/about").then((x) => ({ default: x.AboutPage })));
+const FixPage = React.lazy(() => import("@/pages/fix").then((x) => ({ default: x.FixPage })));
+const PricingPage = React.lazy(() => import("@/pages/pricing").then((x) => ({ default: x.PricingPage })));
+const AccountPage = React.lazy(() => import("@/pages/account").then((x) => ({ default: x.AccountPage })));
+const AdminPage = React.lazy(() => import("@/pages/admin").then((x) => ({ default: x.AdminPage })));
 import { detectMode, loadOverview } from "@/lib/api";
 import { useRoute } from "@/lib/hooks";
 import type { Overview } from "@/lib/types";
@@ -72,9 +75,19 @@ function Shell() {
 
   const open = (config: string, task: string) => { setPick({ config, task }); setUserPicked(true); go("replays"); };
 
-  let page: React.ReactNode = <Skeleton className="mt-14 h-[600px] rounded-3xl" />;
-  if (error) page = <p className="py-20 text-destructive">{t("common.loadError", { error })}</p>;
-  else if (route === "login") page = <AuthPage onDone={() => go("run")} starting={authStarting} />;
+  const loading = <Skeleton className="mt-14 h-[600px] rounded-3xl" />;
+  let page: React.ReactNode = loading;
+  // Pages that do not show benchmark results open as soon as the server answers, without waiting for them.
+  const mode = boot?.mode ?? "static";
+  const standalone: Record<string, React.ReactNode> = {
+    login: <AuthPage onDone={() => go("run")} starting={authStarting} />,
+    fix: <FixPage mode={mode} starting={authStarting} />,
+    pricing: <PricingPage />,
+    account: <AccountPage />,
+    admin: <AdminPage />,
+  };
+  if (error && !standalone[route]) page = <p className="py-20 text-destructive">{t("common.loadError", { error })}</p>;
+  else if (boot && standalone[route]) page = standalone[route];
   else if (ov && boot) {
     page = {
       home: <HomePage ov={ov} onOpen={open} mode={boot.mode} />,
@@ -83,10 +96,6 @@ function Shell() {
       compare: <ComparePage ov={ov} onOpen={open} />,
       run: <RunPage ov={ov} mode={boot.mode} starting={authStarting} />,
       about: <AboutPage mode={boot.mode} analytics={boot.analytics} />,
-      fix: <FixPage mode={boot.mode} starting={authStarting} />,
-      pricing: <PricingPage />,
-      account: <AccountPage />,
-      admin: <AdminPage />,
     }[route] ?? <HomePage ov={ov} onOpen={open} mode={boot.mode} />;
   }
 
@@ -96,7 +105,7 @@ function Shell() {
         {t("common.skip")}
       </a>
       <SiteHeader route={route} mode={boot?.mode ?? "static"} />
-      <main id="main" className="mx-auto max-w-7xl px-4 sm:px-6">{page}</main>
+      <main id="main" className="mx-auto max-w-7xl px-4 sm:px-6"><React.Suspense fallback={loading}>{page}</React.Suspense></main>
       <footer className="mx-auto max-w-7xl border-t px-4 py-8 text-sm text-muted-foreground sm:px-6">
         <p>{t("footer.text")}</p>
         {ov?.generated && <p>{t("footer.generated", { date: new Date(ov.generated.replace(" ", "T")).toLocaleDateString(lang, { dateStyle: "long" }) })}</p>}

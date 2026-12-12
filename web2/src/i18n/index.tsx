@@ -1,7 +1,5 @@
 import * as React from "react";
 import { en, type Dict } from "./en";
-import { fr } from "./fr";
-import { es } from "./es";
 
 export type Lang = "en" | "fr" | "es";
 export const LANGS: { code: Lang; label: string; short: string }[] = [
@@ -9,7 +7,12 @@ export const LANGS: { code: Lang; label: string; short: string }[] = [
   { code: "fr", label: "Français", short: "FR" },
   { code: "es", label: "Español", short: "ES" },
 ];
-const DICTS: Record<Lang, Dict> = { en, fr, es };
+// English is built in; French and Spanish are downloaded only by visitors who use them.
+const LOADERS: Record<Exclude<Lang, "en">, () => Promise<Dict>> = {
+  fr: () => import("./fr").then((m) => m.fr),
+  es: () => import("./es").then((m) => m.es),
+};
+const loaded: Partial<Record<Lang, Dict>> = { en };
 export type Key = keyof Dict;
 type Vars = Record<string, string | number>;
 
@@ -26,14 +29,23 @@ interface Ctx { lang: Lang; setLang: (l: Lang) => void; t: (k: Key, vars?: Vars)
 const I18n = React.createContext<Ctx | null>(null);
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = React.useState<Lang>(initialLang);
-  React.useEffect(() => { document.documentElement.lang = lang; }, [lang]);
-  const value = React.useMemo<Ctx>(() => {
-    const dict = DICTS[lang];
+  const [wanted, setWanted] = React.useState<Lang>(initialLang);
+  // The language on screen: switches once its words have arrived (no flash of English).
+  const [lang, setLangState] = React.useState<Lang | null>(() => (loaded[wanted] ? wanted : null));
+  React.useEffect(() => {
+    if (loaded[wanted]) { setLangState(wanted); return; }
+    let live = true;
+    LOADERS[wanted as Exclude<Lang, "en">]().then((d) => { loaded[wanted] = d; if (live) setLangState(wanted); }, () => { if (live) setLangState("en"); });
+    return () => { live = false; };
+  }, [wanted]);
+  React.useEffect(() => { if (lang) document.documentElement.lang = lang; }, [lang]);
+  const value = React.useMemo<Ctx | null>(() => {
+    if (!lang) return null;
+    const dict = loaded[lang] ?? en;
     const nf = new Map<number, Intl.NumberFormat>();
     return {
       lang,
-      setLang: (l) => { setLangState(l); try { localStorage.setItem("bugsmith.lang", l); } catch { /* ignore */ } },
+      setLang: (l) => { setWanted(l); try { localStorage.setItem("bugsmith.lang", l); } catch { /* ignore */ } },
       t: (k, vars) => {
         const s = dict[k] ?? en[k] ?? String(k);
         return vars ? s.replace(/\{(\w+)\}/g, (_, v) => (v in vars ? String(vars[v]) : `{${v}}`)) : s;
@@ -44,6 +56,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       },
     };
   }, [lang]);
+  if (!value) return null; // a French or Spanish visitor's words are still downloading (a few milliseconds)
   return <I18n.Provider value={value}>{children}</I18n.Provider>;
 }
 

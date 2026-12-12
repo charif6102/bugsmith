@@ -100,7 +100,7 @@ export function AuthPage({ onDone, starting = false }: { onDone: () => void; sta
       <Card className="gap-5">
         <CardHeader>
           <div className="mb-2 flex size-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground"><LockKeyhole className="size-5" /></div>
-          <CardTitle className="text-2xl">{t("auth.title")}</CardTitle>
+          <CardTitle className="text-2xl"><h1>{t("auth.title")}</h1></CardTitle>
           <CardDescription>{t("auth.lede")}</CardDescription>
         </CardHeader>
         <CardContent>
