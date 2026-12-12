@@ -97,6 +97,8 @@ export const cancelUpgrade = () => request<unknown>("api/billing/upgrade", { met
 export const adminUsers = () => request<{ users: AdminUser[]; byPlan: Record<string, number> }>("api/admin/users");
 export const adminUpdate = (id: number, patch: { plan?: string; addCredits?: number; role?: string; note?: string }) =>
   request<{ user: AdminUser }>(`api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+export const adminResetPassword = (id: number) =>
+  request<{ temporaryPassword: string }>(`api/admin/users/${id}/reset-password`, { method: "POST", body: "{}" });
 export const adminUpgrades = () => request<{ upgrades: UpgradeRow[] }>("api/admin/upgrades");
 export const adminDecide = (id: number, decision: "approve" | "reject") =>
   request<{ status: string }>(`api/admin/upgrades/${id}/${decision}`, { method: "POST" });

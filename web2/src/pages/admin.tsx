@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Lock, Plus, ShieldCheck, X } from "lucide-react";
+import { Check, Copy, KeyRound, Lock, Plus, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,8 @@ import { PageHead } from "./page-head";
 import { FixStatsPanel } from "@/components/fix-stats";
 import { useAuth } from "@/auth/auth";
 import { useI18n, type Key } from "@/i18n";
-import { adminDecide, adminUpdate, adminUpgrades, adminUsers } from "@/lib/api";
+import { adminDecide, adminResetPassword, adminUpdate, adminUpgrades, adminUsers } from "@/lib/api";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { errorText } from "@/lib/errors";
 import { usePlans } from "@/lib/plans";
 import type { AdminUser, UpgradeRow } from "@/lib/types";
@@ -26,6 +27,7 @@ export function AdminPage() {
   const [upgrades, setUpgrades] = React.useState<UpgradeRow[]>([]);
   const [grant, setGrant] = React.useState<Record<number, string>>({});
   const [query, setQuery] = React.useState("");
+  const [temp, setTemp] = React.useState<{ email: string; password: string } | null>(null);
   const [planFilter, setPlanFilter] = React.useState("ALL");
 
   const load = React.useCallback(async () => {
@@ -46,6 +48,18 @@ export function AdminPage() {
   return (
     <div className="grid gap-6 pb-16">
       <PageHead title={t("admin.title")} lede={t("admin.lede")} />
+      <Dialog open={!!temp} onOpenChange={(o) => { if (!o) setTemp(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("admin.tempTitle")}</DialogTitle>
+            <DialogDescription>{t("admin.tempBody", { email: temp?.email ?? "" })}</DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center gap-2">
+            <code className="flex-1 rounded-xl bg-muted px-3 py-2 font-mono text-lg tracking-wider">{temp?.password}</code>
+            <Button variant="outline" onClick={() => { navigator.clipboard.writeText(temp?.password ?? "").then(() => toast.success(t("compare.copied")), () => {}); }}><Copy /> {t("compare.copy")}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="gap-1 py-5"><CardContent><p className="text-sm text-muted-foreground">{t("admin.users")}</p><p className="text-3xl font-semibold">{num(users?.length ?? 0)}</p></CardContent></Card>
         {(plans?.plans ?? []).map((p) => (
@@ -129,7 +143,17 @@ export function AdminPage() {
                         <Button type="submit" size="icon-sm" variant="outline" aria-label={t("admin.addCredits")}><Plus /></Button>
                       </form>
                     </TableCell>
-                    <TableCell className="py-3 text-sm text-muted-foreground">{when(u.lastLoginAt)}</TableCell>
+                    <TableCell className="py-3 text-sm text-muted-foreground">
+                      <div className="flex items-center gap-2">
+                        <span>{when(u.lastLoginAt)}</span>
+                        <Button size="icon-sm" variant="ghost" aria-label={t("admin.resetPassword")} title={t("admin.resetPassword")}
+                          onClick={async () => {
+                            if (!window.confirm(t("admin.resetConfirm", { email: u.email }))) return;
+                            try { const r = await adminResetPassword(u.id); setTemp({ email: u.email, password: r.temporaryPassword }); load(); }
+                            catch (e) { toast.error(errorText(e, t)); }
+                          }}><KeyRound /></Button>
+                      </div>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

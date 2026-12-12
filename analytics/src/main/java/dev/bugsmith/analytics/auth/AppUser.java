@@ -85,6 +85,12 @@ public class AppUser {
         return false;
     }
 
+    /** After an admin resets the password: the wrong-password lock no longer applies. */
+    public void unlock() {
+        failedAttempts = 0;
+        lockedUntil = null;
+    }
+
     public void recordSuccess(Instant now) {
         failedAttempts = 0;
         lockedUntil = null;

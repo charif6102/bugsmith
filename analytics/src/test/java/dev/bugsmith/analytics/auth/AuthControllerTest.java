@@ -156,4 +156,20 @@ class AuthControllerTest extends DbTest {
         // alone now, the admin may delete their own account
         assertThat(postJson("/api/auth/delete", admin, "{\"password\":\"correct horse 42\"}").getResponse().getStatus()).isEqualTo(200);
     }
+
+    @Test
+    void adminCanResetAForgottenPasswordToAOneTimePassword() throws Exception {
+        MockHttpSession admin = sessionOf(register("Ada", "ada@example.com", "correct horse 42"));
+        MockHttpSession bob = sessionOf(register("Bob", "bob@example.com", "correct horse 43"));
+        Long bobId = users.findByEmail("bob@example.com").orElseThrow().getId();
+        for (int i = 0; i < 5; i++) login("bob@example.com", "wrong password 9");          // Bob is locked out
+        assertThat(login("bob@example.com", "correct horse 43").getResponse().getStatus()).isEqualTo(423);
+        assertThat(postJson("/api/admin/users/" + bobId + "/reset-password", bob, "{}").getResponse().getStatus()).isEqualTo(403);
+        String body = postJson("/api/admin/users/" + bobId + "/reset-password", admin, "{}").getResponse().getContentAsString();
+        String temporary = body.replaceAll(".*\"temporaryPassword\":\"([^\"]+)\".*", "$1");
+        assertThat(temporary).hasSize(14);
+        assertThat(login("bob@example.com", "correct horse 43").getResponse().getStatus()).isEqualTo(401);
+        assertThat(login("bob@example.com", temporary).getResponse().getStatus()).isEqualTo(200);    // unlocked, new password works
+        assertThat(users.findByEmail("bob@example.com").orElseThrow().getPasswordHash()).doesNotContain(temporary);
+    }
 }

@@ -7,6 +7,7 @@ import dev.bugsmith.analytics.billing.CreditService;
 import dev.bugsmith.analytics.billing.CreditTransactionRepository;
 import dev.bugsmith.analytics.billing.UpgradeRequest;
 import dev.bugsmith.analytics.billing.UpgradeRequestRepository;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -36,14 +38,42 @@ public class AdminController {
     private final CreditTransactionRepository ledger;
     private final UpgradeRequestRepository upgrades;
     private final Clock clock;
+    private final PasswordEncoder encoder;
+    private final SecureRandom random = new SecureRandom();
 
     public AdminController(AppUserRepository users, CreditService credits, CreditTransactionRepository ledger,
-                           UpgradeRequestRepository upgrades, Clock clock) {
+                           UpgradeRequestRepository upgrades, Clock clock, PasswordEncoder encoder) {
         this.users = users;
         this.credits = credits;
         this.ledger = ledger;
         this.upgrades = upgrades;
         this.clock = clock;
+        this.encoder = encoder;
+    }
+
+    /** 14 characters from an alphabet without look-alikes (no 0/O, 1/l/I), with letters and digits. */
+    private String temporaryPassword() {
+        String letters = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ", digits = "23456789", all = letters + digits;
+        StringBuilder b = new StringBuilder();
+        b.append(letters.charAt(random.nextInt(letters.length()))).append(digits.charAt(random.nextInt(digits.length())));
+        while (b.length() < 14) b.append(all.charAt(random.nextInt(all.length())));
+        return b.toString();
+    }
+
+    /**
+     * For someone who forgot their password: sets a one-time temporary password, shown once to the admin
+     * (never stored in clear), and lifts the wrong-password lock. The person changes it on the Account page.
+     */
+    @PostMapping("/users/{id}/reset-password")
+    @Transactional
+    public Map<String, Object> resetPassword(@PathVariable Long id, Authentication auth) {
+        requireAdmin(auth);
+        AppUser target = users.findById(id).orElseThrow(() -> new AuthException("not_found", 404));
+        String temporary = temporaryPassword();
+        target.setPasswordHash(encoder.encode(temporary));
+        target.unlock();
+        users.save(target);
+        return Map.of("temporaryPassword", temporary);
     }
 
     /** Checked against the database on every call, so a removed admin loses access at once. */

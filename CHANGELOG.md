@@ -5,6 +5,8 @@
 Bugsmith becomes a product: people fix their own Python code with it, pay with credits, and their data is protected.
 
 ### Fix my code
+- Admins can reset a forgotten password from the Admin page: a one-time temporary password is shown once, the
+  wrong-password lock is lifted, and the person picks a new password on their Account page.
 - Python, JavaScript and TypeScript projects: Python tests run with pytest when it is installed, otherwise with a
   built-in runner that understands unittest classes and pytest-style test functions, JavaScript/TypeScript tests with
   Node's built-in runner (`node --test`); broken JavaScript is caught with `node --check`; both are coloured.
