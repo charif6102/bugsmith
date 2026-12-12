@@ -1,43 +1,66 @@
-# Runs everything in containers: docker compose up --build, then open http://localhost:4280
-# (replays, results, accounts, plans and credits; "Fix my code" and live runs need Python on the host)
+# The whole of Bugsmith in containers:   docker compose up --build   then open http://localhost:4280
+#
+# Secrets come from a .env file next to this one (never committed), for example:
+#   BUGSMITH_DB_PASSWORD=a-long-random-password
+#   BUGSMITH_INTERNAL_TOKEN=another-long-random-value
+#   NVIDIA_API_KEY=nvapi-...            (the AI used by "Fix my code")
+# Back up the database with backup_database.bat (Windows) or:
+#   docker compose exec db pg_dump -U bugsmith bugsmith > backup.sql
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: bugsmith
       POSTGRES_USER: bugsmith
-      POSTGRES_PASSWORD: ${BUGSMITH_DB_PASSWORD:-change-me-locally}
+      POSTGRES_PASSWORD: ${BUGSMITH_DB_PASSWORD:?set BUGSMITH_DB_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bugsmith -d bugsmith"]
       interval: 5s
       retries: 12
+
   analytics:
     build: ./analytics
+    restart: unless-stopped
     environment:
       DB_URL: jdbc:postgresql://db:5432/bugsmith
       DB_USER: bugsmith
-      DB_PASSWORD: ${BUGSMITH_DB_PASSWORD:-change-me-locally}
-      BUGSMITH_INTERNAL_TOKEN: ${BUGSMITH_INTERNAL_TOKEN:-}
+      DB_PASSWORD: ${BUGSMITH_DB_PASSWORD}
+      BUGSMITH_INTERNAL_TOKEN: ${BUGSMITH_INTERNAL_TOKEN:?set BUGSMITH_INTERNAL_TOKEN in .env}
+      BUGSMITH_ADMIN_EMAIL: ${BUGSMITH_ADMIN_EMAIL:-}
     volumes:
-      - ./results:/results:ro
+      - results:/results:ro
     depends_on:
       db:
         condition: service_healthy
+      web:
+        condition: service_started   # web creates the results volume, filled with the published results
+
   web:
-    image: node:22-alpine
-    working_dir: /app
-    command: node gateway/server.mjs
+    build: .
+    restart: unless-stopped
     environment:
-      HOST: 0.0.0.0
       ANALYTICS_URL: http://analytics:4290
-      BUGSMITH_INTERNAL_TOKEN: ${BUGSMITH_INTERNAL_TOKEN:-}
+      BUGSMITH_INTERNAL_TOKEN: ${BUGSMITH_INTERNAL_TOKEN}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      BUGSMITH_TRUST_PROXY: ${BUGSMITH_TRUST_PROXY:-0}
     volumes:
-      - ./:/app
+      - fixruns:/app/fix_runs   # uploaded code and fixes (deleted after 30 days)
+      - results:/app/results    # benchmark results, including live runs; starts with the published ones
     ports:
       - "127.0.0.1:4280:4280"
-    depends_on:
-      - analytics
+    # The user's code runs inside this container: give it as little as possible
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: 2g
+
 volumes:
   pgdata:
+  fixruns:
+  results:

@@ -28,3 +28,6 @@ database.properties
 fix_runs/
 bugsmith_runs/
 web2/node_modules
+
+# database backups contain password hashes and emails
+backups/

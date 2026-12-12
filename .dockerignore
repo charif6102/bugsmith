@@ -1,0 +1,12 @@
+**/node_modules
+web2/dist
+**/target
+**/__pycache__
+.git
+fix_runs
+bugsmith_runs
+*.env
+.env
+database.properties
+results/*/report.html
+results/_to_delete

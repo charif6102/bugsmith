@@ -69,13 +69,22 @@ def mode() -> str:
     return "local"
 
 
+def container_user() -> str:
+    """Run as the (non-root) user who owns the project files, so the code can read them; as
+    "nobody" when this process is root or on Windows."""
+    getuid = getattr(os, "getuid", None)
+    if getuid is None or getuid() == 0:
+        return "65534:65534"
+    return f"{getuid()}:{os.getgid()}"
+
+
 def docker_command(root: Path, argv: list[str], name: str, memory: str = "512m") -> list[str]:
     """The ``docker run`` line for one command. Kept separate so tests can check every limit."""
     return [
         "docker", "run", "--rm", "--name", name,
         "--network", "none",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--user", "65534:65534",
+        "--user", container_user(),
         "--read-only", "--tmpfs", "/tmp:rw,size=64m,mode=1777",
         "--memory", memory, "--memory-swap", memory, "--cpus", "1", "--pids-limit", "128",
         "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
@@ -93,6 +102,18 @@ def _limit_resources() -> None:  # pragma: no cover - only runs in the child
         resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
     except Exception:
         pass
+
+
+# The only environment variables the user's code may see. Everything else (API keys, database
+# passwords, tokens) stays out of reach, even when the code runs on this machine.
+SAFE_ENV = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+
+
+def safe_env() -> dict[str, str]:
+    env = {k: os.environ[k] for k in SAFE_ENV if k in os.environ}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
 
 
 def run(root: Path, python_args: list[str], timeout: int) -> Ran:
@@ -114,9 +135,8 @@ def run(root: Path, python_args: list[str], timeout: int) -> Ran:
             out += "\n(stopped: the code used more than its memory limit)"
         return Ran(proc.returncode, out)
 
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    kwargs: dict[str, Any] = dict(cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
+    kwargs: dict[str, Any] = {"cwd": root, "env": safe_env(), "capture_output": True, "text": True,
+                              "encoding": "utf-8", "errors": "replace", "timeout": timeout}
     if os.name == "posix":
         kwargs["preexec_fn"] = _limit_resources
     try:

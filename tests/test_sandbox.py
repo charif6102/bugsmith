@@ -37,11 +37,16 @@ def project(files: dict[str, str]) -> Path:
 
 
 class SandboxCommandTest(unittest.TestCase):
+    def test_never_root_in_the_container(self):
+        self.assertNotEqual(sandbox.container_user().split(":")[0], "0")
+        with mock.patch.object(os, "getuid", return_value=0, create=True):
+            self.assertEqual(sandbox.container_user(), "65534:65534")
+
     def test_every_limit_is_on_the_docker_line(self):
         cmd = sandbox.docker_command(Path("/tmp/p"), ["python", "-c", "1"], "bugsmith-x")
         line = " ".join(cmd)
         for flag in ["--rm", "--network none", "--cap-drop ALL", "--security-opt no-new-privileges",
-                     "--user 65534:65534", "--read-only", "--memory 512m", "--memory-swap 512m",
+                     f"--user {sandbox.container_user()}", "--read-only", "--memory 512m", "--memory-swap 512m",
                      "--cpus 1", "--pids-limit 128", ":/work:ro"]:
             self.assertIn(flag, line)
         self.assertEqual(cmd[-3:], ["python", "-c", "1"])
@@ -49,6 +54,13 @@ class SandboxCommandTest(unittest.TestCase):
     def test_local_mode_never_uses_docker(self):
         with mock.patch.dict(os.environ, {"BUGSMITH_SANDBOX": "local"}):
             self.assertEqual(sandbox.mode(), "local")
+
+    def test_secrets_are_not_visible_to_the_users_code(self):
+        secrets = {"NVIDIA_API_KEY": "nvapi-secret", "DB_PASSWORD": "pw", "BUGSMITH_INTERNAL_TOKEN": "t", "BUGSMITH_SANDBOX": "local"}
+        with mock.patch.dict(os.environ, secrets):
+            out = Workspace(project({"a.py": ""})).run_python(
+                "import os; print(sorted(k for k in os.environ if 'KEY' in k or 'PASSWORD' in k or 'TOKEN' in k))")
+        self.assertIn("exit code 0\n[]", out)
 
     def test_required_docker_missing_runs_nothing(self):
         sandbox._docker_answers.cache_clear()
@@ -114,8 +126,9 @@ class RealDockerTest(unittest.TestCase):
         write = ws.run_python("open('a.py', 'w').write('hacked'); print('WROTE')")
         self.assertNotIn("WROTE", write)                                # the project is read-only
         self.assertEqual((root / "a.py").read_text(), "x = 1\n")
-        home = ws.run_python("import os; print(os.listdir('/work'), os.getuid())")
-        self.assertIn("65534", home)                                    # not root
+        who = ws.run_python("import os; print(os.listdir('/work'), os.getuid())")
+        self.assertIn("['a.py']", who)
+        self.assertNotIn("] 0", who)                                    # never root
         self.assertIn("TIMEOUT", Workspace(root).run_python("while True: pass"))
 
 

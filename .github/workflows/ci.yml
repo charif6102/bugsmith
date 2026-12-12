@@ -100,3 +100,25 @@ jobs:
             echo "$run start: ready for sign-in in $(( ($(date +%s%N) - start) / 1000000 )) ms"
             kill $pid; wait $pid 2>/dev/null || true
           done
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the whole stack (PostgreSQL, Spring Boot, website + engine)
+        run: |
+          printf 'BUGSMITH_DB_PASSWORD=ci-%s\nBUGSMITH_INTERNAL_TOKEN=ci-%s\n' "$RANDOM$RANDOM" "$RANDOM$RANDOM" > .env
+          docker compose up -d --build --wait --wait-timeout 420
+      - name: Check it end to end through the website
+        run: |
+          curl -sf localhost:4280/api/health | tee health.json
+          grep -q '"analytics":true' health.json
+          curl -sf localhost:4280/api/billing/plans | grep -q '"FREE"'
+          curl -sf localhost:4280/ | grep -q '<div id="root">'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Origin: http://localhost:4280' localhost:4280/api/fix -d '{}')
+          test "$code" = "401"   # fixes need an account
+          docker compose exec -T web python3 -m bugsmith validate
+      - name: Logs
+        if: always()
+        run: docker compose logs --tail 80
+
