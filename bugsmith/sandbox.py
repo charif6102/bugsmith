@@ -105,6 +105,16 @@ def _limit_resources() -> None:  # pragma: no cover - only runs in the child
         pass
 
 
+def _limit_cpu() -> None:  # pragma: no cover - only runs in the child
+    """For Node: V8 reserves a lot of virtual memory at start, so an address-space cap would stop it
+    before it runs anything. Its heap is capped with --max-old-space-size instead."""
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+    except Exception:
+        pass
+
+
 # The only environment variables the user's code may see. Everything else (API keys, database
 # passwords, tokens) stays out of reach, even when the code runs on this machine.
 SAFE_ENV = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
@@ -136,6 +146,8 @@ def run_program(root: Path, program: str, args: list[str], timeout: int) -> Ran:
         where = mode()
     except SandboxUnavailable as e:
         return Ran(1, f"SANDBOX UNAVAILABLE: {e}. Nothing was run.")
+    if program == "node":
+        args = ["--max-old-space-size=512", *args]  # Node's own memory cap (see _limit_cpu)
     if where == "docker":
         name = f"bugsmith-{uuid.uuid4().hex[:12]}"
         cmd = docker_command(root, [program, *args], name, image=NODE_IMAGE if program == "node" else IMAGE)
@@ -155,7 +167,7 @@ def run_program(root: Path, program: str, args: list[str], timeout: int) -> Ran:
     kwargs: dict[str, Any] = {"cwd": root, "env": safe_env(), "capture_output": True, "text": True,
                               "encoding": "utf-8", "errors": "replace", "timeout": timeout}
     if os.name == "posix":
-        kwargs["preexec_fn"] = _limit_resources
+        kwargs["preexec_fn"] = _limit_cpu if program == "node" else _limit_resources
     try:
         proc = subprocess.run([exe, *args], **kwargs)
     except subprocess.TimeoutExpired:
