@@ -15,6 +15,8 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { COST_PER_ATTEMPT, FIX_IGNORE, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, countLines, fail, fixCost, isPaidModel, pyLines, rateLimit, rateLimited, sizeUnits } from "./lib/rules.mjs";
+export { COST_PER_ATTEMPT, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, fixCost, pyLines, rateLimit, rateLimited, sizeUnits };
 import { compare, loadRunDetail, overview, safeName, summarize, taskDifficulty, publicRun, loadRuns } from "./lib/data.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -50,18 +52,6 @@ const send = (res, code, body, type = "application/json; charset=utf-8", extra =
 };
 const json = (res, data, code = 200) => send(res, code, data);
 
-// ------------------------------------------------------------------ rate limits
-// Fixed one-minute windows per client address, for starting fixes and for the API as a whole. Sign-in and
-// sign-up have their own, stricter limit (rateLimited, below). BUGSMITH_RATE_LIMITS=off turns these off.
-export const RATE_RULES = { fix: 12, api: 600 };
-const hits = new Map();
-export function rateLimit(key, perMinute, now = Date.now()) {
-  const h = hits.get(key);
-  if (!h || now >= h.reset) { hits.set(key, { count: 1, reset: now + 60_000 }); return { ok: true }; }
-  h.count += 1;
-  return h.count <= perMinute ? { ok: true } : { ok: false, retryAfter: Math.ceil((h.reset - now) / 1000) };
-}
-setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (now >= h.reset) hits.delete(k); }, 60_000).unref();
 /** The caller's address. Behind a reverse proxy, set BUGSMITH_TRUST_PROXY=1 to use X-Forwarded-For. */
 const clientIp = (req) => (process.env.BUGSMITH_TRUST_PROXY === "1" && String(req.headers["x-forwarded-for"] || "").split(",")[0].trim())
   || req.socket.remoteAddress || "unknown";
@@ -120,14 +110,6 @@ async function analytics(pathAndQuery, init) {
 // ------------------------------------------------------------------ accounts
 // Accounts live in the Spring Boot service (Spring Security, BCrypt, PostgreSQL). The gateway forwards the
 // requests with their session cookie, so the browser only ever talks to one origin.
-const attempts = new Map(); // ip -> timestamps of recent sign-in/sign-up attempts
-export function rateLimited(ip, now = Date.now(), limit = 10, windowMs = 60_000) {
-  const recent = (attempts.get(ip) || []).filter((t) => now - t < windowMs);
-  recent.push(now);
-  attempts.set(ip, recent);
-  if (attempts.size > 10_000) attempts.clear(); // bound memory under abuse
-  return recent.length > limit;
-}
 
 /** Everything a password unlocks gets the strict limit: sign-in, sign-up, password change, account deletion. */
 const PASSWORD_ROUTES = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/password", "/api/auth/delete"]);
@@ -191,23 +173,11 @@ const sameOrigin = (req) => {
 const live = new Map(); // id -> benchmark run { id, status, events, clients, proc, ... }
 const fixes = new Map(); // id -> "Fix my code" job, visible only to the user who started it
 
-// ---- credits: every attempt with a real model costs credits; free test models (mock/...) cost nothing
-export const COST_PER_ATTEMPT = { solo: 1, reflexion: 2, team: 3 };
+// ---- credits: prices are in lib/rules.mjs; charging and refunds go through Spring Boot
 const INTERNAL_TOKEN = process.env.BUGSMITH_INTERNAL_TOKEN || "";
-// Credits pay for cloud AI; the offline test model (mock/) and local Ollama models (ollama/) are free.
-const isPaidModel = (m) => !/^(mock|ollama)\//.test(String(m));
 const TASK_COUNT = (() => {
   try { return fs.readdirSync(path.join(ROOT, "benchmark", "tasks")).filter((d) => NAME.test(d)).length || 15; } catch { return 15; }
 })();
-// "Fix my code" is charged by the size of the code: the AI reads more, and works longer, on a big project.
-export const SIZE_TIERS = [
-  { upTo: 300, units: 1 }, { upTo: 1000, units: 2 }, { upTo: 3000, units: 3 }, { upTo: 10000, units: 5 }, { upTo: null, units: 8 },
-];
-const countLines = (text) => text.split("\n").reduce((n, l) => n + (l.trim() ? 1 : 0), 0);
-/** Non-blank lines of Python in uploaded files. */
-export const pyLines = (files) => files.reduce((n, f) => n + (f.path.endsWith(".py") ? countLines(f.content) : 0), 0);
-export const sizeUnits = (lines) => SIZE_TIERS.find((t) => t.upTo == null || lines <= t.upTo).units;
-export const fixCost = (model, strategy, lines) => (isPaidModel(model) ? (strategy === "team" ? COST_PER_ATTEMPT.team : COST_PER_ATTEMPT.solo) * sizeUnits(lines) : 0);
 
 export function runCost({ models, strategies, tasks }, taskCount = TASK_COUNT) {
   const perAttempt = strategies.reduce((sum, s) => sum + (COST_PER_ATTEMPT[s] ?? 1), 0);
@@ -242,7 +212,6 @@ async function refund(reference, amount) {
   }
 }
 
-const fail = (error, code) => Object.assign(new Error(error), { code });
 
 /** Starts a Python process and streams its @@EVENT lines to every listener of `job`. */
 function spawnJob(job, args, onClose) {
@@ -322,34 +291,6 @@ async function startRun(req, body, user) {
 
 // ---- "Fix my code": the user uploads or pastes their code, the AI fixes a copy, the user downloads the result
 const FIX_DIR = path.join(ROOT, "fix_runs");
-const FIX_IGNORE = new Set(["__pycache__", ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", ".mypy_cache",
-  ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build", "fix_runs", "bugsmith_runs"]);
-export const FIX_LIMITS = { files: 200, bytes: 2 * 1024 * 1024, fileBytes: 500 * 1024 };
-
-/** Checks uploaded files before anything is written. Returns clean relative paths; throws an error code the site translates. */
-export function checkUpload(files) {
-  if (!Array.isArray(files) || files.length === 0) throw fail("no_files", 400);
-  if (files.length > FIX_LIMITS.files) throw fail("project_too_large", 400);
-  const seen = new Set();
-  let bytes = 0, python = 0;
-  const out = files.map((f) => {
-    if (!f || typeof f.path !== "string" || typeof f.content !== "string") throw fail("file_invalid", 400);
-    const rel = f.path.replace(/\\/g, "/").replace(/^(\.\/)+/, "").trim();
-    const parts = rel.split("/");
-    if (!rel || rel.length > 200 || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || /[\0<>:"|?*]/.test(rel)
-      || parts.some((x) => !x || x === "." || x === ".." || FIX_IGNORE.has(x))) throw fail("file_invalid", 400);
-    if (seen.has(rel.toLowerCase())) throw fail("file_invalid", 400);
-    seen.add(rel.toLowerCase());
-    const size = Buffer.byteLength(f.content, "utf8");
-    if (size > FIX_LIMITS.fileBytes) throw fail("file_too_large", 400);
-    bytes += size;
-    if (bytes > FIX_LIMITS.bytes) throw fail("project_too_large", 400);
-    if (rel.endsWith(".py")) python += 1;
-    return { path: rel, content: f.content };
-  });
-  if (!python) throw fail("no_python_files", 400);
-  return out;
-}
 
 const cleanName = (n) => String(n || "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60) || "my-code";
 const FIX_TIME_LIMIT = Number(process.env.BUGSMITH_FIX_TIME_LIMIT_MS || 10 * 60 * 1000);
