@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
+
+from . import sandbox
 
 MAX_OUTPUT_CHARS = 6000
 PROTECTED_DIRS = ("tests", "_hidden")
@@ -30,31 +31,15 @@ def truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return f"{text[:half]}\n\n... [{len(text) - limit} characters truncated] ...\n\n{text[-half:]}"
 
 
-def _limit_resources() -> None:  # pragma: no cover - only runs in the child
-    """POSIX only: cap memory and CPU of test runs so a bad patch can't hang the PC."""
-    try:
-        import resource
-        resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
-        mem = 1024 * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-    except Exception:
-        pass
-
-
 def run_unittest(root: Path, start_dir: str, timeout: int = 60, pattern: str = "test*.py") -> tuple[bool, str]:
-    """Run ``python -m unittest discover`` in a subprocess. Returns (passed, output)."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    cmd = [sys.executable, "-m", "unittest", "discover", "-s", start_dir, "-t", ".", "-p", pattern]
-    kwargs: dict[str, Any] = dict(cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
-    if os.name == "posix":
-        kwargs["preexec_fn"] = _limit_resources
-    try:
-        proc = subprocess.run(cmd, **kwargs)
-    except subprocess.TimeoutExpired:
+    """Run ``python -m unittest discover`` (in the sandbox when available). Returns (passed, output)."""
+    # A tests/ folder without __init__.py (common in projects that use pytest) is not a package:
+    # discover it as its own top level. "python -m" keeps the project root importable either way.
+    top = "." if start_dir == "." or (root / start_dir / "__init__.py").exists() else start_dir
+    ran = sandbox.run(root, ["-m", "unittest", "discover", "-s", start_dir, "-t", top, "-p", pattern], timeout)
+    if ran.timed_out:
         return False, f"TIMEOUT: tests did not finish within {timeout}s (infinite loop?)"
-    output = (proc.stdout + proc.stderr).strip()
-    return proc.returncode == 0, output
+    return ran.returncode == 0, ran.output
 
 
 def find_tests(root: Path) -> str | None:
@@ -173,17 +158,11 @@ class Workspace:
         return f"{status}\n{truncate(output)}"
 
     def run_python(self, code: str) -> str:
-        """Run a short Python snippet in the repo (to reproduce a bug)."""
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-        kwargs: dict[str, Any] = dict(cwd=self.root, env=env, capture_output=True, text=True, timeout=20)
-        if os.name == "posix":
-            kwargs["preexec_fn"] = _limit_resources
-        try:
-            proc = subprocess.run([sys.executable, "-c", code], **kwargs)
-        except subprocess.TimeoutExpired:
+        """Run a short Python snippet in the repo (to reproduce a bug), in the sandbox when available."""
+        ran = sandbox.run(self.root, ["-c", code], 20)
+        if ran.timed_out:
             return "TIMEOUT after 20s"
-        out = (proc.stdout + proc.stderr).strip() or "(no output)"
-        return truncate(f"exit code {proc.returncode}\n{out}")
+        return truncate(f"exit code {ran.returncode}\n{ran.output or '(no output)'}")
 
     def finish(self, summary: str = "") -> str:
         self.finished = True
@@ -242,4 +221,4 @@ TOOL_SCHEMAS = [
 
 SCHEMAS_BY_NAME = {t["function"]["name"]: t for t in TOOL_SCHEMAS}
 READ_ONLY_TOOLS = ["list_files", "read_file", "search_code", "run_python", "run_tests"]
-EDIT_TOOLS = READ_ONLY_TOOLS + ["replace_in_file", "write_file"]
+EDIT_TOOLS = [*READ_ONLY_TOOLS, "replace_in_file", "write_file"]

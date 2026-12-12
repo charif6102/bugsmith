@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
+from collections.abc import Callable
 
 from .llm import LLMResponse
 from .tools import EDIT_TOOLS, SCHEMAS_BY_NAME, Workspace, _tool
@@ -53,6 +54,23 @@ four plain sentences, in the same language as the user's request.
 You may call several tools in one reply. Most requests need two to five tool calls."""
 
 FINISH_SCHEMA = SCHEMAS_BY_NAME["finish"]
+MAX_FINISH_REFUSALS = 2
+
+
+def syntax_errors(workspace: Workspace, files: set[str]) -> list[str]:
+    """Python files the agent edited that no longer compile (compiling never runs the code)."""
+    problems = []
+    for rel in sorted(files):
+        if not rel.endswith(".py"):
+            continue
+        path = workspace.root / rel
+        if not path.is_file():
+            continue
+        try:
+            compile(path.read_text(encoding="utf-8", errors="replace"), rel, "exec")
+        except SyntaxError as e:
+            problems.append(f"{rel}, line {e.lineno}: {e.msg}" + (f"\n    {e.text.rstrip()}" if e.text else ""))
+    return problems
 
 
 class ChatClient(Protocol):
@@ -130,6 +148,7 @@ class Agent:
         changed_before = set(workspace.files_changed)
         t0 = time.time()
         nudges = 0
+        refusals = 0  # times finish was refused because an edited file does not parse
         terminal_names = ", ".join(f"`{n}`" for n in self.terminal)
 
         for step in range(1, self.max_steps + 1):
@@ -174,7 +193,14 @@ class Agent:
 
             done = False
             for call in resp.tool_calls:
-                if call.name in self.terminal and "_invalid" not in call.arguments:
+                broken = (syntax_errors(workspace, workspace.files_changed - changed_before)
+                          if call.name == "finish" and refusals < MAX_FINISH_REFUSALS else [])
+                if call.name in self.terminal and "_invalid" not in call.arguments and broken:
+                    # Never hand the user code that does not even parse: send the agent back to fix it.
+                    refusals += 1
+                    output = ("NOT FINISHED: these files you edited are not valid Python any more:\n"
+                              + "\n".join(broken) + "\nFix them, then call finish again.")
+                elif call.name in self.terminal and "_invalid" not in call.arguments:
                     output = "Done."
                     result.final_tool, result.final_args = call.name, dict(call.arguments)
                     done = True

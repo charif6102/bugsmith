@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { collapse, compareRows, countChanges, type Row, type Side } from "@/lib/linediff";
+import { highlightLines, isPython, type Tok } from "@/lib/highlight";
 import { download } from "@/lib/zip";
 import { cn } from "@/lib/utils";
 
@@ -11,21 +12,48 @@ const ROW_BG = { same: "", del: "bg-wrong/10", add: "bg-pass/12" } as const;
 const MARK_BG = { same: "", del: "bg-wrong/30 rounded-[3px]", add: "bg-pass/35 rounded-[3px]" } as const;
 const SIGN = { same: " ", del: "−", add: "+" } as const;
 
-function Code({ side }: { side: Side }) {
-  if (!side.hl) return <>{side.text || " "}</>;
-  const [a, b] = side.hl;
-  return <>{side.text.slice(0, a)}<mark className={cn("text-inherit", MARK_BG[side.kind])}>{side.text.slice(a, b)}</mark>{side.text.slice(b)}</>;
+/** Cuts coloured tokens at the edges of the changed part, so both colourings can apply. */
+function pieces(toks: Tok[], hl?: [number, number]) {
+  const out: { tok: Tok; marked: boolean }[] = [];
+  let at = 0;
+  for (const tok of toks) {
+    const cuts = [0, tok.text.length];
+    if (hl) for (const edge of hl) if (edge > at && edge < at + tok.text.length) cuts.push(edge - at);
+    cuts.sort((x, y) => x - y);
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const text = tok.text.slice(cuts[k], cuts[k + 1]);
+      if (text) out.push({ tok: { kind: tok.kind, text }, marked: !!hl && at + cuts[k] >= hl[0] && at + cuts[k] < hl[1] });
+    }
+    at += tok.text.length;
+  }
+  return out;
+}
+
+function Code({ side, toks }: { side: Side; toks?: Tok[] }) {
+  const parts = pieces(toks ?? [{ kind: "txt", text: side.text }], side.hl);
+  if (!parts.length) return <> </>;
+  // consecutive pieces inside the changed part share one highlight, so it reads as a single block
+  const groups: { marked: boolean; parts: typeof parts }[] = [];
+  for (const p of parts) {
+    const last = groups.at(-1);
+    if (last && last.marked === p.marked) last.parts.push(p); else groups.push({ marked: p.marked, parts: [p] });
+  }
+  const spans = (ps: typeof parts) => ps.map((p, i) =>
+    <span key={i} className={p.tok.kind === "txt" || p.tok.kind === "op" ? undefined : `tok-${p.tok.kind}`}>{p.tok.text}</span>);
+  return <>{groups.map((g, i) => g.marked
+    ? <mark key={i} className={cn("text-inherit [box-decoration-break:clone]", MARK_BG[side.kind])}>{spans(g.parts)}</mark>
+    : <React.Fragment key={i}>{spans(g.parts)}</React.Fragment>)}</>;
 }
 
 /** One side of a row: line number, a +/− sign (so colour is never the only clue), then the code. */
-function Cell({ side, edge }: { side: Side | null; edge?: boolean }) {
+function Cell({ side, edge, toks }: { side: Side | null; edge?: boolean; toks?: Tok[][] }) {
   if (!side) return <><span className={cn("bg-muted/50", edge && "border-l")} /><span className="bg-muted/50" /></>;
   return (
     <>
       <span className={cn("select-none px-2 text-right text-muted-foreground/70 tabular-nums", ROW_BG[side.kind], edge && "border-l")}>
         {side.n}<span className={cn("ml-1.5 inline-block w-2", side.kind === "del" ? "text-wrong" : "text-pass")}>{SIGN[side.kind]}</span>
       </span>
-      <span className={cn("pr-3 whitespace-pre-wrap break-all", ROW_BG[side.kind])}><Code side={side} /></span>
+      <span className={cn("pr-3 whitespace-pre-wrap break-all", ROW_BG[side.kind])}><Code side={side} toks={toks?.[side.n - 1]} /></span>
     </>
   );
 }
@@ -46,6 +74,11 @@ export function CodeCompare({ path, before, after }: { path: string; before: str
   const rows = React.useMemo(() => compareRows(before, after), [before, after]);
   const blocks = React.useMemo(() => collapse(rows), [rows]);
   const { added, removed } = countChanges(rows);
+  // colour each version on its own, so strings and comments that span lines stay right
+  const colours = React.useMemo(() => isPython(path) ? {
+    left: highlightLines((before ?? "").replace(/\r\n/g, "\n").split("\n")),
+    right: highlightLines((after ?? "").replace(/\r\n/g, "\n").split("\n")),
+  } : null, [path, before, after]);
   const [open, setOpen] = React.useState<Set<number>>(new Set());
   const [whole, setWhole] = React.useState(false);
   const hasGaps = blocks.some((b) => b.kind === "gap");
@@ -90,7 +123,7 @@ export function CodeCompare({ path, before, after }: { path: string; before: str
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
           <div className="sticky top-0 z-10 col-span-2 border-b bg-card/95 px-3 py-1.5 font-sans text-xs font-medium text-muted-foreground backdrop-blur">{t("compare.before")}</div>
           <div className="sticky top-0 z-10 col-span-2 border-b border-l bg-card/95 px-3 py-1.5 font-sans text-xs font-medium text-muted-foreground backdrop-blur">{t("compare.after")}</div>
-          {visible((r, key) => <React.Fragment key={key}><Cell side={r.left} /><Cell side={r.right} edge /></React.Fragment>)}
+          {visible((r, key) => <React.Fragment key={key}><Cell side={r.left} toks={colours?.left} /><Cell side={r.right} edge toks={colours?.right} /></React.Fragment>)}
         </div>
       </div>
 
@@ -98,8 +131,8 @@ export function CodeCompare({ path, before, after }: { path: string; before: str
       <div className="max-h-[32rem] overflow-auto font-mono text-[12.5px] leading-6 md:hidden">
         <div className="grid grid-cols-[auto_minmax(0,1fr)]">
           {visible((r, key) => r.left?.kind === "same"
-            ? <React.Fragment key={key}><Cell side={r.right} /></React.Fragment>
-            : <React.Fragment key={key}>{r.left && <Cell side={r.left} />}{r.right && <Cell side={r.right} />}</React.Fragment>)}
+            ? <React.Fragment key={key}><Cell side={r.right} toks={colours?.right} /></React.Fragment>
+            : <React.Fragment key={key}>{r.left && <Cell side={r.left} toks={colours?.left} />}{r.right && <Cell side={r.right} toks={colours?.right} />}</React.Fragment>)}
         </div>
       </div>
     </section>

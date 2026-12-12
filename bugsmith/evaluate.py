@@ -19,9 +19,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
-from .llm import QuotaExhausted, ScriptedClient
+from .llm import ScriptedClient
 from .strategies import SolveConfig, SolveResult, Solver
 from .tools import Workspace, run_unittest
 

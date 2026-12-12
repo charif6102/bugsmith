@@ -13,6 +13,7 @@ import http.client
 import json
 import os
 import random
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -33,18 +34,16 @@ def network_is_down(err: BaseException) -> bool:
     return any(m in str(err) for m in _NETWORK_DOWN_MARKERS)
 
 
+# Created once at import: creating it lazily let two threads each make their own lock.
+_NET_LOCK = threading.Lock()
+
+
 def wait_for_network(host: str, max_wait: float = 6 * 3600, poll: float = 30.0) -> bool:
     """Block until `host` resolves again (Wi-Fi back, PC awake...). Returns False after max_wait.
 
     One lock makes parallel workers share a single wait instead of each printing their own.
     """
     import socket
-    import threading
-    global _NET_LOCK
-    try:
-        _NET_LOCK
-    except NameError:
-        _NET_LOCK = threading.Lock()
     with _NET_LOCK:
         start = time.time()
         announced = False
@@ -133,7 +132,7 @@ class OpenRouterClient:
 
     def __init__(self, model: str, api_key: str | None = None, temperature: float = 0.0,
                  max_tokens: int = 4096, timeout: float = 120.0, max_retries: int = 5, url: str | None = None,
-                 limiter: "RateLimiter | None" = None):
+                 limiter: RateLimiter | None = None):
         self.model = model
         self.url = url
         self.limiter = limiter
@@ -436,6 +435,6 @@ def describe_env_file(path: str, var: str, prefix: str) -> str:
     text = data.decode("utf-8-sig", errors="replace")
     enc = "UTF-16 (re-save as UTF-8!)" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "UTF-8"
     has_prefix = prefix in text or prefix in data.decode("utf-16", errors="ignore")
-    lines = [l for l in text.splitlines() if var in l]
+    lines = [line for line in text.splitlines() if var in line]
     return (f"{path}: {len(data)} bytes, encoding {enc}, lines mentioning {var}: {len(lines)}, "
             f"contains a key starting with '{prefix}': {'yes' if has_prefix else 'NO'}")

@@ -1,0 +1,98 @@
+// Production protections: rate limits, compression and caching, metrics, retention of uploaded code.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { pruneFixes, rateLimit, RATE_RULES } from "../server.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+async function startGateway(env = {}) {
+  const port = 21000 + Math.floor(Math.random() * 900);
+  const proc = spawn(process.execPath, [path.join(root, "gateway", "server.mjs")], {
+    env: { ...process.env, PORT: String(port), ANALYTICS_URL: "http://127.0.0.1:1", ...env }, stdio: "ignore",
+  });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 50; i++) {
+    try { await fetch(base + "/api/health"); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  return { base, proc };
+}
+
+test("rate limit: a window of one minute per key", () => {
+  const t0 = 1_000_000;
+  for (let i = 0; i < 3; i++) assert.equal(rateLimit("k1", 3, t0 + i).ok, true);
+  const over = rateLimit("k1", 3, t0 + 10);
+  assert.equal(over.ok, false);
+  assert.equal(over.retryAfter, 60);
+  assert.equal(rateLimit("k2", 3, t0 + 10).ok, true);      // other callers are not affected
+  assert.equal(rateLimit("k1", 3, t0 + 60_001).ok, true);  // a new minute starts afresh
+  assert.ok(RATE_RULES.fix < RATE_RULES.api);
+});
+
+test("starting fixes is rate limited per address, with Retry-After", async (t) => {
+  const { base, proc } = await startGateway();
+  t.after(() => proc.kill());
+  let last;
+  for (let i = 0; i <= RATE_RULES.fix; i++) last = await fetch(base + "/api/fix", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(last.status, 429);
+  assert.equal((await last.json()).error, "too_many_requests");
+  assert.ok(Number(last.headers.get("retry-after")) > 0);
+});
+
+test("site files: compressed, and hashed assets cached for a year", async (t) => {
+  const dist = path.join(root, "web2", "dist");
+  const assets = fs.existsSync(path.join(dist, "assets")) ? fs.readdirSync(path.join(dist, "assets")).filter((f) => f.endsWith(".js")) : [];
+  if (!assets.length) return t.skip("the site is not built");
+  const { base, proc } = await startGateway();
+  t.after(() => proc.kill());
+  const js = await fetch(`${base}/assets/${assets[0]}`, { headers: { "Accept-Encoding": "br, gzip" } });
+  assert.equal(js.headers.get("content-encoding"), "br");
+  assert.match(js.headers.get("cache-control"), /immutable/);
+  const raw = fs.readFileSync(path.join(dist, "assets", assets[0]));
+  const body = Buffer.from(await js.arrayBuffer());
+  // fetch decodes it for us; compare with the file on disk
+  assert.equal(body.length, raw.length);
+  const html = await fetch(`${base}/`, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(html.headers.get("cache-control"), "no-cache");
+  assert.ok(html.headers.get("content-security-policy"));
+  assert.ok(zlib.gzipSync(raw).length < raw.length);
+});
+
+test("metrics: Prometheus text for local callers, refused with a wrong token", async (t) => {
+  const { base, proc } = await startGateway();
+  t.after(() => proc.kill());
+  const m = await fetch(base + "/api/metrics");
+  assert.equal(m.status, 200);
+  const text = await m.text();
+  assert.match(text, /bugsmith_fixes_started_total 0/);
+  assert.match(text, /bugsmith_http_requests_total\{code="200"\}/);
+  const locked = await startGateway({ BUGSMITH_METRICS_TOKEN: "s3cret" });
+  t.after(() => locked.proc.kill());
+  assert.equal((await fetch(locked.base + "/api/metrics")).status, 403);
+  assert.equal((await fetch(locked.base + "/api/metrics", { headers: { Authorization: "Bearer s3cret" } })).status, 200);
+});
+
+test("retention: old uploaded code is deleted, recent code is kept", () => {
+  const dir = path.join(root, "fix_runs");
+  fs.mkdirSync(dir, { recursive: true });
+  const old = path.join(dir, "fix_19990101000000_test");
+  const fresh = path.join(dir, "fix_29990101000000_test");
+  for (const d of [old, fresh]) fs.mkdirSync(path.join(d, "project"), { recursive: true });
+  const longAgo = new Date(Date.now() - 90 * 86_400_000);
+  fs.utimesSync(old, longAgo, longAgo);
+  pruneFixes(30);
+  assert.equal(fs.existsSync(old), false);
+  assert.equal(fs.existsSync(fresh), true);
+  fs.rmSync(fresh, { recursive: true, force: true });
+});
+
+test("the site's built-in price table matches the server's", async () => {
+  const { SIZE_TIERS } = await import("../server.mjs");
+  const ts = fs.readFileSync(path.join(root, "web2", "src", "lib", "pricing.ts"), "utf8");
+  const site = [...ts.matchAll(/\{ upTo: (null|\d+), units: (\d+) \}/g)].map((m) => ({ upTo: m[1] === "null" ? null : Number(m[1]), units: Number(m[2]) }));
+  assert.deepEqual(site, SIZE_TIERS);
+});

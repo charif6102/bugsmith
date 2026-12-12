@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from .evaluate import RunSpec, load_tasks, run_benchmark, summarize
+from .evaluate import RunSpec, load_tasks, run_benchmark
 from .strategies import STRATEGIES, SolveConfig
 
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")

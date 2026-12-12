@@ -83,6 +83,28 @@ class TestAgentLoop(WorkspaceTestCase):
         self.assertEqual(result.files_changed, ["pkg/mod.py"])
         self.assertEqual(result.prompt_tokens, 400)
 
+    def test_finish_refused_while_an_edited_file_does_not_parse(self):
+        client = ScriptedClient([
+            ("replace_in_file", {"path": "pkg/mod.py", "old": "return a - b", "new": "return (a + b"}),
+            ("finish", {"summary": "done too early"}),
+            ("replace_in_file", {"path": "pkg/mod.py", "old": "return (a + b", "new": "return a + b"}),
+            ("finish", {"summary": "add() subtracted instead of adding."}),
+        ])
+        result = Agent(client, verbose=False).run(self.ws, "add(2, 2) returns 0")
+        self.assertTrue(result.finished)
+        self.assertEqual(result.steps, 4)
+        refusal = result.trajectory[1]["output"]
+        self.assertIn("NOT FINISHED", refusal)
+        self.assertIn("pkg/mod.py, line", refusal)
+        self.assertEqual(result.summary, "add() subtracted instead of adding.")
+
+    def test_finish_refusals_are_limited(self):
+        client = ScriptedClient([("replace_in_file", {"path": "pkg/mod.py", "old": "return a - b", "new": "return (a"})]
+                                + [("finish", {"summary": "s"})] * 5)
+        result = Agent(client, verbose=False).run(self.ws, "x")
+        self.assertTrue(result.finished)   # after two refusals the agent may stop; the result says it did not pass
+        self.assertEqual(result.steps, 4)
+
     def test_step_limit(self):
         client = ScriptedClient([("list_files", {})] * 100)
         result = Agent(client, max_steps=5, verbose=False).run(self.ws, "x")

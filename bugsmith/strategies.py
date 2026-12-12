@@ -16,7 +16,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from .agent import (CODER_PROMPT, FAST_PROMPT, PLANNER_PROMPT, REFLECT_PROMPT, REVIEWER_PROMPT, SUBMIT_PLAN,
                     SUBMIT_REVIEW, SYSTEM_PROMPT, Agent, AgentResult, EventFn)

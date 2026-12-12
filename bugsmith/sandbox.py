@@ -1,0 +1,126 @@
+"""Where the agent's commands run: in a locked-down container, or directly on this machine.
+
+When Bugsmith fixes code people upload, running their tests means running a stranger's code.
+On a public server that code must not reach the network, the server's files or its other users.
+With Docker available, every test run and every ``run_python`` happens in a throwaway container:
+
+- no network at all, and no Linux capabilities;
+- an unprivileged user, a read-only file system, the project mounted read-only;
+- limits on memory, CPU, number of processes and time; the container is removed afterwards.
+
+``BUGSMITH_SANDBOX`` chooses the mode:
+
+- ``local`` (default): run on this machine, with CPU and memory limits on Linux and macOS. Right for
+  your own PC, the benchmark, and projects that need packages installed on this machine;
+- ``docker``: always Docker, and refuse to run anything if Docker is not available. Use this on any
+  server that accepts code from other people;
+- ``auto``: Docker when it answers, otherwise local.
+
+``BUGSMITH_SANDBOX_IMAGE`` picks the image (default ``python:3.12-slim``); build your own on top of it
+to offer common packages such as numpy or requests to the projects you fix.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import uuid
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+IMAGE = os.environ.get("BUGSMITH_SANDBOX_IMAGE", "python:3.12-slim")
+
+
+@dataclass
+class Ran:
+    returncode: int
+    output: str
+    timed_out: bool = False
+
+
+class SandboxUnavailable(RuntimeError):
+    pass
+
+
+@lru_cache(maxsize=1)
+def _docker_answers() -> bool:
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], capture_output=True,
+                              text=True, timeout=8).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def mode() -> str:
+    """'docker' or 'local', following BUGSMITH_SANDBOX. Raises when Docker is required but missing."""
+    wanted = os.environ.get("BUGSMITH_SANDBOX", "local").strip().lower()
+    if wanted == "local":
+        return "local"
+    if _docker_answers():
+        return "docker"
+    if wanted == "docker":
+        raise SandboxUnavailable("BUGSMITH_SANDBOX=docker but Docker is not available")
+    return "local"
+
+
+def docker_command(root: Path, argv: list[str], name: str, memory: str = "512m") -> list[str]:
+    """The ``docker run`` line for one command. Kept separate so tests can check every limit."""
+    return [
+        "docker", "run", "--rm", "--name", name,
+        "--network", "none",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", "65534:65534",
+        "--read-only", "--tmpfs", "/tmp:rw,size=64m,mode=1777",
+        "--memory", memory, "--memory-swap", memory, "--cpus", "1", "--pids-limit", "128",
+        "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
+        "-v", f"{root.resolve()}:/work:ro", "-w", "/work",
+        IMAGE, *argv,
+    ]
+
+
+def _limit_resources() -> None:  # pragma: no cover - only runs in the child
+    """POSIX only: cap memory and CPU of local runs so a bad patch can't hang the machine."""
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+        mem = 1024 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+    except Exception:
+        pass
+
+
+def run(root: Path, python_args: list[str], timeout: int) -> Ran:
+    """Run ``python <python_args>`` with ``root`` as the working directory, sandboxed when possible."""
+    try:
+        where = mode()
+    except SandboxUnavailable as e:
+        return Ran(1, f"SANDBOX UNAVAILABLE: {e}. Nothing was run.")
+    if where == "docker":
+        name = f"bugsmith-{uuid.uuid4().hex[:12]}"
+        cmd = docker_command(root, ["python", *python_args], name)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 15)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
+            return Ran(1, "", timed_out=True)
+        out = (proc.stdout + proc.stderr).strip()
+        if proc.returncode == 137:
+            out += "\n(stopped: the code used more than its memory limit)"
+        return Ran(proc.returncode, out)
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    kwargs: dict[str, Any] = dict(cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
+    if os.name == "posix":
+        kwargs["preexec_fn"] = _limit_resources
+    try:
+        proc = subprocess.run([sys.executable, *python_args], **kwargs)
+    except subprocess.TimeoutExpired:
+        return Ran(1, "", timed_out=True)
+    return Ran(proc.returncode, (proc.stdout + proc.stderr).strip())

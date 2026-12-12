@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { compare, loadRunDetail, overview, safeName, summarize, taskDifficulty, publicRun, loadRuns } from "./lib/data.mjs";
 
@@ -46,6 +47,45 @@ const send = (res, code, body, type = "application/json; charset=utf-8", extra =
   res.end(buf);
 };
 const json = (res, data, code = 200) => send(res, code, data);
+
+// ------------------------------------------------------------------ rate limits
+// Fixed one-minute windows per client address, for starting fixes and for the API as a whole. Sign-in and
+// sign-up have their own, stricter limit (rateLimited, below). BUGSMITH_RATE_LIMITS=off turns these off.
+export const RATE_RULES = { fix: 12, api: 600 };
+const hits = new Map();
+export function rateLimit(key, perMinute, now = Date.now()) {
+  const h = hits.get(key);
+  if (!h || now >= h.reset) { hits.set(key, { count: 1, reset: now + 60_000 }); return { ok: true }; }
+  h.count += 1;
+  return h.count <= perMinute ? { ok: true } : { ok: false, retryAfter: Math.ceil((h.reset - now) / 1000) };
+}
+setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (now >= h.reset) hits.delete(k); }, 60_000).unref();
+/** The caller's address. Behind a reverse proxy, set BUGSMITH_TRUST_PROXY=1 to use X-Forwarded-For. */
+const clientIp = (req) => (process.env.BUGSMITH_TRUST_PROXY === "1" && String(req.headers["x-forwarded-for"] || "").split(",")[0].trim())
+  || req.socket.remoteAddress || "unknown";
+function rateRule(req, p) {
+  if (req.method === "POST" && (p === "/api/fix" || /^\/api\/fix\/fix_\w+\/continue$/.test(p))) return "fix";
+  return p.startsWith("/api/") ? "api" : null;
+}
+
+// ------------------------------------------------------------------ metrics (Prometheus text format)
+const metrics = { requests: new Map(), fixesStarted: 0, fixesFinished: 0, fixesFailed: 0, fixSeconds: 0, rateLimited: 0, started: Date.now() };
+const countRequest = (code) => metrics.requests.set(code, (metrics.requests.get(code) || 0) + 1);
+function metricsText() {
+  const lines = ["# HELP bugsmith_http_requests_total HTTP responses by status code", "# TYPE bugsmith_http_requests_total counter"];
+  for (const [code, n] of [...metrics.requests].sort()) lines.push(`bugsmith_http_requests_total{code="${code}"} ${n}`);
+  const running = [...fixes.values()].filter((f) => f.status === "running").length;
+  lines.push(
+    "# TYPE bugsmith_fixes_started_total counter", `bugsmith_fixes_started_total ${metrics.fixesStarted}`,
+    "# TYPE bugsmith_fixes_finished_total counter", `bugsmith_fixes_finished_total ${metrics.fixesFinished}`,
+    "# TYPE bugsmith_fixes_failed_total counter", `bugsmith_fixes_failed_total ${metrics.fixesFailed}`,
+    "# TYPE bugsmith_fix_seconds_total counter", `bugsmith_fix_seconds_total ${metrics.fixSeconds.toFixed(1)}`,
+    "# TYPE bugsmith_fixes_running gauge", `bugsmith_fixes_running ${running}`,
+    "# TYPE bugsmith_rate_limited_total counter", `bugsmith_rate_limited_total ${metrics.rateLimited}`,
+    "# TYPE bugsmith_uptime_seconds gauge", `bugsmith_uptime_seconds ${Math.round((Date.now() - metrics.started) / 1000)}`);
+  return lines.join("\n") + "\n";
+}
+const isLoopback = (ip) => ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
 const NAME = /^[A-Za-z0-9._-]+$/;
 
 export function sources() {
@@ -76,7 +116,7 @@ async function analytics(pathAndQuery, init) {
 }
 
 // ------------------------------------------------------------------ accounts
-// Accounts live in the Spring Boot service (Spring Security, BCrypt, H2). The gateway forwards the
+// Accounts live in the Spring Boot service (Spring Security, BCrypt, PostgreSQL). The gateway forwards the
 // requests with their session cookie, so the browser only ever talks to one origin.
 const attempts = new Map(); // ip -> timestamps of recent sign-in/sign-up attempts
 export function rateLimited(ip, now = Date.now(), limit = 10, windowMs = 60_000) {
@@ -89,7 +129,7 @@ export function rateLimited(ip, now = Date.now(), limit = 10, windowMs = 60_000)
 
 async function forwardAuth(req, res, p) {
   if (req.method === "POST" && (p === "/api/auth/login" || p === "/api/auth/register")
-      && rateLimited(req.socket.remoteAddress || "?")) return json(res, { error: "too_many_requests" }, 429);
+      && rateLimited(clientIp(req))) { metrics.rateLimited += 1; return json(res, { error: "too_many_requests" }, 429); }
   const body = ["POST", "PATCH", "PUT"].includes(req.method) ? JSON.stringify(await readBody(req, 10_000)) : undefined;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -320,6 +360,25 @@ function saveFix(job) {
   const keep = { ...fixView(job), userId: job.userId, userEmail: job.userEmail };
   try { fs.writeFileSync(path.join(FIX_DIR, job.id, "job.json"), JSON.stringify(keep), "utf8"); } catch { /* the folder may be gone */ }
 }
+/** Uploaded code is not kept forever: fixes older than BUGSMITH_FIX_RETENTION_DAYS (default 30) are deleted. */
+export function pruneFixes(days = Number(process.env.BUGSMITH_FIX_RETENTION_DAYS || 30), now = Date.now()) {
+  let removed = 0;
+  let dirs = [];
+  try { dirs = fs.readdirSync(FIX_DIR).filter((d) => d.startsWith("fix_")); } catch { return 0; }
+  for (const d of dirs) {
+    const job = fixes.get(d);
+    if (job?.status === "running") continue;
+    const dir = path.join(FIX_DIR, d);
+    const age = now - (job?.startedAt || fs.statSync(dir).mtimeMs);
+    if (age > days * 86_400_000) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fixes.delete(d);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 function loadFixes() {
   let dirs = [];
   try { dirs = fs.readdirSync(FIX_DIR).filter((d) => d.startsWith("fix_")); } catch { return; }
@@ -351,9 +410,11 @@ async function launchFix(req, user, { name, issue, prompt, model, strategy, line
   const job = { id, kind: "fix", userId: user.id, userEmail: user.email, name, fileCount, lines, issue, model, strategy, charged: cost, result: null,
     parent: parent?.id ?? null, root: parent ? parent.root || parent.id : id, feedback: null };
   fixes.set(id, job);
+  metrics.fixesStarted += 1;
   spawnJob(job, args, async () => {
     clearTimeout(job.timer);
     try { job.result = JSON.parse(fs.readFileSync(result, "utf8")); } catch { job.result = null; }
+    if (job.result) { metrics.fixesFinished += 1; metrics.fixSeconds += Number(job.result.seconds) || 0; } else metrics.fixesFailed += 1;
     const refunded = job.result ? 0 : await refund(id, job.charged); // stopped before working: give the credits back
     saveFix(job);
     return { result: job.result, refunded, ...(job.timedOut ? { error: "time_limit" } : {}) };
@@ -461,12 +522,24 @@ async function readBody(req, limit = 100_000) {
 export async function handle(req, res) {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
+  res.on("finish", () => countRequest(res.statusCode));
   try {
     if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) return json(res, { error: "cross_origin" }, 403);
+    const rule = process.env.BUGSMITH_RATE_LIMITS === "off" ? null : rateRule(req, p);
+    if (rule) {
+      const r = rateLimit(`${rule}:${clientIp(req)}`, RATE_RULES[rule]);
+      if (!r.ok) { metrics.rateLimited += 1; return send(res, 429, { error: "too_many_requests", retryAfter: r.retryAfter }, undefined, { "Retry-After": String(r.retryAfter) }); }
+    }
+    if (p === "/api/metrics") {
+      const token = process.env.BUGSMITH_METRICS_TOKEN;
+      const ok = token ? req.headers.authorization === `Bearer ${token}` : isLoopback(req.socket.remoteAddress);
+      return ok ? send(res, 200, metricsText(), "text/plain; version=0.0.4") : json(res, { error: "forbidden" }, 403);
+    }
     if (p === "/api/pricing") return json(res, { perAttempt: { solo: COST_PER_ATTEMPT.solo, team: COST_PER_ATTEMPT.team }, sizeTiers: SIZE_TIERS });
     if (p === "/api/health") {
       const a = await analytics("/api/analytics/health");
-      return json(res, { gateway: true, analytics: !!a, python: PYTHON, sources: sources().map((s) => s.name), mode: "live" });
+      return json(res, { gateway: true, analytics: !!a, python: PYTHON, sources: sources().map((s) => s.name), mode: "live",
+        sandbox: process.env.BUGSMITH_SANDBOX || "local" });
     }
     if (p === "/api/sources") return json(res, sources());
     if (p === "/api/overview") return json(res, overview(ROOT, sourceDir(url.searchParams.get("source"))));
@@ -524,18 +597,40 @@ export async function handle(req, res) {
       }
     }
     if (p.startsWith("/api/")) return json(res, { error: "not found" }, 404);
-    return serveStatic(p, res);
+    return serveStatic(p, res, req);
   } catch (e) {
     return json(res, { error: e.message }, e.code && Number.isInteger(e.code) ? e.code : 500);
   }
 }
 
-function serveStatic(p, res) {
+// Compressed copies of the site's files, made once per file version.
+const packed = new Map();
+const COMPRESSIBLE = /\.(html|js|css|json|svg|map)$/;
+function compressed(file, stat, encoding) {
+  const key = `${file}:${stat.mtimeMs}:${encoding}`;
+  if (!packed.has(key)) {
+    const raw = fs.readFileSync(file);
+    packed.set(key, encoding === "br"
+      ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } })
+      : zlib.gzipSync(raw, { level: 9 }));
+    if (packed.size > 500) packed.delete(packed.keys().next().value);
+  }
+  return packed.get(key);
+}
+
+function serveStatic(p, res, req) {
   let file = path.normalize(path.join(DIST, decodeURIComponent(p)));
   if (file !== DIST && !file.startsWith(DIST + path.sep)) return json(res, { error: "not found" }, 404);
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, "index.html"); // SPA fallback
   if (!fs.existsSync(file)) return send(res, 503, "web/dist is missing: build the site first (cd web2 && npm install && npm run build)", "text/plain");
-  return send(res, 200, fs.readFileSync(file), MIME[path.extname(file)] || "application/octet-stream");
+  const stat = fs.statSync(file);
+  // Files in assets/ have a content hash in their name, so browsers may keep them for a year.
+  const cache = file.startsWith(path.join(DIST, "assets") + path.sep) ? "public, max-age=31536000, immutable" : "no-cache";
+  const accept = String(req?.headers["accept-encoding"] || "");
+  const encoding = !COMPRESSIBLE.test(file) || stat.size < 1024 ? null : /\bbr\b/.test(accept) ? "br" : /\bgzip\b/.test(accept) ? "gzip" : null;
+  const body = encoding ? compressed(file, stat, encoding) : fs.readFileSync(file);
+  return send(res, 200, body, MIME[path.extname(file)] || "application/octet-stream",
+    { "Cache-Control": cache, Vary: "Accept-Encoding", ...(encoding ? { "Content-Encoding": encoding } : {}) });
 }
 
 // ------------------------------------------------------------------ static export (GitHub Pages)
@@ -560,6 +655,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     console.log(`Static data written: ${r.runs} runs -> ${r.out}`);
   } else {
     loadFixes();
+    const pruned = pruneFixes();
+    if (pruned) console.log(`Deleted ${pruned} fix(es) older than the retention period.`);
+    setInterval(pruneFixes, 6 * 3600_000).unref();
+    // Stop running AI jobs cleanly when the website is stopped.
+    for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { for (const j of [...runs.values(), ...fixes.values()]) j.proc?.kill(); process.exit(0); });
     // If the port is taken by another program, try the next ones instead of failing.
     const server = http.createServer(handle);
     let port = PORT;

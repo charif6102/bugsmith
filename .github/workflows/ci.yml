@@ -18,6 +18,18 @@ jobs:
         run: python -m bugsmith validate
       - name: Offline end-to-end run
         run: python -m bugsmith bench --models mock/oracle,mock/noop --out results/ci --quiet
+      - name: Sandbox limits on a real Docker engine (no network, read-only, unprivileged, time limit)
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        env:
+          BUGSMITH_DOCKER_TESTS: "1"
+        run: |
+          docker pull -q python:3.12-slim
+          python -m unittest tests.test_sandbox -v
+      - name: Lint (ruff)
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        run: |
+          pip install -q ruff
+          ruff check bugsmith tests
 
   web:
     runs-on: ubuntu-latest

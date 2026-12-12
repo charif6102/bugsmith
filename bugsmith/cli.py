@@ -155,7 +155,7 @@ def _budget_plan(args: argparse.Namespace, tasks: list, strategies: list[str], o
     pending = [t for t in tasks if (models[0], t.id) not in done]
     medium = [t for t in pending if t.difficulty == "medium"]
     hard = [t for t in pending if t.difficulty == "hard"]
-    mixed = [t for pair in zip(medium, hard) for t in pair] + medium[len(hard):] + hard[len(medium):]
+    mixed = [t for pair in zip(medium, hard, strict=False) for t in pair] + medium[len(hard):] + hard[len(medium):]
     n = max(1, remaining // (per_task * len(models)))
     chosen = mixed[:n]
     if not chosen:
@@ -376,7 +376,7 @@ def cmd_status(args: argparse.Namespace) -> None:
 
 
 def cmd_nvidia(args: argparse.Namespace) -> None:
-    from .llm import make_llm, nvidia_models
+    from .llm import nvidia_models
     print("=" * 60)
     print("NVIDIA API catalog check")
     print("=" * 60)
