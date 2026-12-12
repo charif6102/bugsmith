@@ -51,7 +51,7 @@ Work quickly and carefully:
 or fully rewritten file. Keep the user's style and keep the change focused. Do not edit tests \
 unless the user asks.
 3. If the project has tests, call run_tests once after your change. If it has none, you may check \
-a tricky case with run_python.
+a tricky case with run_python (Python) or run_node (JavaScript).
 4. Call finish with a short summary for the user: what was wrong and what you changed, in two to \
 four plain sentences, in the same language as the user's request.
 

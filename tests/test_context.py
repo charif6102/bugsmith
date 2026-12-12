@@ -69,6 +69,12 @@ class JavaScriptProjectTest(unittest.TestCase):
         self.assertNotIn("ERROR", ws.dispatch("replace_in_file", {"path": "src/cart.ts", "old": "= 0", "new": "= 1"}))
         self.assertIn("cannot be edited", ws.dispatch("write_file", {"path": "logo.png", "content": "y"}))
 
+    def test_run_node_checks_javascript_by_hand(self):
+        from bugsmith.tools import Workspace
+        root = make({"package.json": '{"type":"module"}', "src/f.js": "export const double = (x) => x * 2;\n"})
+        out = Workspace(root).dispatch("run_node", {"code": "import { double } from './src/f.js'; console.log(double(21));"})
+        self.assertIn("exit code 0\n42", out)
+
     def test_finish_refused_for_broken_javascript(self):
         from bugsmith.agent import syntax_errors
         from bugsmith.tools import Workspace

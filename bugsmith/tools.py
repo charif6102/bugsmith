@@ -215,6 +215,13 @@ class Workspace:
             return "TIMEOUT after 20s"
         return truncate(f"exit code {ran.returncode}\n{ran.output or '(no output)'}")
 
+    def run_node(self, code: str) -> str:
+        """Run a short JavaScript snippet (an ES module) in the repo, e.g. to check a fix by hand."""
+        ran = sandbox.run_program(self.root, "node", ["--input-type=module", "-e", code], 20)
+        if ran.timed_out:
+            return "TIMEOUT after 20s"
+        return truncate(f"exit code {ran.returncode}\n{ran.output or '(no output)'}")
+
     def finish(self, summary: str = "") -> str:
         self.finished = True
         self.summary = summary
@@ -226,7 +233,7 @@ class Workspace:
             "list_files": self.list_files, "read_file": self.read_file,
             "search_code": self.search_code, "replace_in_file": self.replace_in_file,
             "write_file": self.write_file, "run_tests": self.run_tests,
-            "run_python": self.run_python, "finish": self.finish,
+            "run_python": self.run_python, "run_node": self.run_node, "finish": self.finish,
         }.get(name)
         if fn is None:
             return f"ERROR: unknown tool '{name}'. Available: {', '.join(t['function']['name'] for t in TOOL_SCHEMAS)}"
@@ -265,7 +272,9 @@ TOOL_SCHEMAS = [
           {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
     _tool("run_python", "Run a short Python snippet from the repo root, e.g. to reproduce the bug.",
           {"code": {"type": "string"}}, ["code"]),
-    _tool("run_tests", "Run the repository's test-suite (python -m unittest).", {}, []),
+    _tool("run_node", "Run a short JavaScript snippet (an ES module) from the repo root, e.g. "
+          "import { f } from './src/f.js'; console.log(f(2)).", {"code": {"type": "string"}}, ["code"]),
+    _tool("run_tests", "Run the project's tests (Python: unittest; JavaScript/TypeScript: node --test).", {}, []),
     _tool("finish", "Call when the bug is fixed and verified. Give a short summary of the root cause and fix.",
           {"summary": {"type": "string"}}, ["summary"]),
 ]
@@ -273,3 +282,4 @@ TOOL_SCHEMAS = [
 SCHEMAS_BY_NAME = {t["function"]["name"]: t for t in TOOL_SCHEMAS}
 READ_ONLY_TOOLS = ["list_files", "read_file", "search_code", "run_python", "run_tests"]
 EDIT_TOOLS = [*READ_ONLY_TOOLS, "replace_in_file", "write_file"]
+WEB_EDIT_TOOLS = [*EDIT_TOOLS, "run_node"]  # the website's agent may also check JavaScript by hand

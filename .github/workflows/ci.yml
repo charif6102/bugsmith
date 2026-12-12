@@ -34,6 +34,7 @@ jobs:
           BUGSMITH_DOCKER_TESTS: "1"
         run: |
           docker pull -q python:3.12-slim
+          docker pull -q node:22-slim
           python -m unittest tests.test_sandbox -v
       - name: Lint (ruff)
         if: runner.os == 'Linux' && matrix.python == '3.12'

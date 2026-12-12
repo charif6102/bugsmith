@@ -131,6 +131,15 @@ class RealDockerTest(unittest.TestCase):
         self.assertNotIn("] 0", who)                                    # never root
         self.assertIn("TIMEOUT", Workspace(root).run_python("while True: pass"))
 
+    def test_javascript_runs_in_the_node_image(self):
+        from bugsmith.tools import run_project_tests
+        root = project({"package.json": '{"type":"module"}', "cart.js": "export const total = (xs) => xs.length;\n",
+                        "test/cart.test.js": 'import { test } from "node:test"; import assert from "node:assert";\n'
+                                             'import { total } from "../cart.js";\ntest("t", () => assert.equal(total([1]), 1));\n'})
+        self.assertEqual(run_project_tests(root, 60)[:2], (True, True))
+        net = Workspace(root).run_node("await fetch('https://example.com'); console.log('NET OK')")
+        self.assertNotIn("NET OK", net)                                 # no network for JavaScript either
+
 
 if __name__ == "__main__":
     unittest.main()

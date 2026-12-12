@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 from .agent import (CODER_PROMPT, FAST_PROMPT, PLANNER_PROMPT, REFLECT_PROMPT, REVIEWER_PROMPT, SUBMIT_PLAN,
                     SUBMIT_REVIEW, SYSTEM_PROMPT, Agent, AgentResult, EventFn)
-from .tools import EDIT_TOOLS, READ_ONLY_TOOLS, Workspace, run_project_tests, source_files
+from .tools import EDIT_TOOLS, READ_ONLY_TOOLS, WEB_EDIT_TOOLS, Workspace, run_project_tests, source_files
 
 STRATEGIES = ("solo", "team")
 
@@ -129,7 +129,7 @@ class Solver:
             task += f"\nA previous attempt failed. Lessons learned:\n<lessons>\n{lessons}\n</lessons>\n"
         task += "\nMake the change now." if self.cfg.context else "\nStart by exploring the repository."
         r = self._agent("solo", max_steps=self.cfg.max_steps, system_prompt=FAST_PROMPT if self.cfg.context else SYSTEM_PROMPT,
-                        tools=EDIT_TOOLS).run(ws, task)
+                        tools=WEB_EDIT_TOOLS if self.cfg.context else EDIT_TOOLS).run(ws, task)
         out.add(r, n)
         return {"finished": r.finished, "summary": r.summary, "error": r.error, "approved": None}
 
@@ -153,7 +153,7 @@ class Solver:
         summary, error, finished = "", "", False
         for rnd in range(self.cfg.review_rounds + 1):
             c = self._agent("coder", max_steps=self.cfg.max_steps, system_prompt=CODER_PROMPT,
-                            tools=EDIT_TOOLS).run(ws, coder_task)
+                            tools=WEB_EDIT_TOOLS if self.cfg.context else EDIT_TOOLS).run(ws, coder_task)
             out.add(c, n)
             summary, finished = c.summary or summary, c.finished
             if c.error:
