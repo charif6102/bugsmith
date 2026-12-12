@@ -130,6 +130,7 @@ limits see the real client address. CI builds and starts this whole stack on eve
 | `BUGSMITH_SANDBOX_IMAGE` | `python:3.12-slim` | Image for the sandbox; build your own on top of it to offer packages such as numpy |
 | `BUGSMITH_FIX_RETENTION_DAYS` | `30` | Days before uploaded code and fixes are deleted |
 | `BUGSMITH_FIX_TIME_LIMIT_MS` | `600000` | A fix is stopped (and refunded) after this time |
+| `BUGSMITH_SIGNUPS_PER_DAY` | `3` | New accounts per visitor address per day, so free credits cannot be farmed (this machine is not capped) |
 | `BUGSMITH_RATE_LIMITS` | on | `off` disables the per-address limits (load tests only) |
 | `BUGSMITH_TRUST_PROXY` | `0` | `1` behind a reverse proxy, to read the client address from `X-Forwarded-For` |
 | `BUGSMITH_METRICS_TOKEN` | none | Bearer token for `/api/metrics`; without it, only this machine can read the metrics |

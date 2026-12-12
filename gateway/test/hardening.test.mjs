@@ -7,6 +7,7 @@ import zlib from "node:zlib";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { fixStats, pruneFixes, rateLimit, RATE_RULES } from "../server.mjs";
+import { recordSignup, signupAllowed } from "../lib/rules.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -143,5 +144,13 @@ test("large JSON answers are compressed for browsers that accept it", async (t) 
       (res) => { res.resume(); resolve(res.headers["content-encoding"] ?? "none"); }));
   });
   assert.equal(plain, "none");
+});
+
+test("new accounts are capped per address and per day (free credits cannot be farmed)", () => {
+  const day1 = Date.UTC(2026, 11, 12, 10), day2 = day1 + 86_400_000;
+  for (let i = 0; i < 3; i++) { assert.equal(signupAllowed("1.2.3.4", 3, day1), true); recordSignup("1.2.3.4", day1); }
+  assert.equal(signupAllowed("1.2.3.4", 3, day1), false);
+  assert.equal(signupAllowed("5.6.7.8", 3, day1), true);     // other addresses are not affected
+  assert.equal(signupAllowed("1.2.3.4", 3, day2), true);     // a new day starts afresh
 });
 

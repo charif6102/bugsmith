@@ -27,7 +27,8 @@ Bugsmith becomes a product: people fix their own Python code with it, pay with c
 ### Security
 - A Docker sandbox for code from strangers: no network, no capabilities, non-root, read-only, resource limits.
 - Uploaded code never sees the server's secrets; uploads are checked and deleted after 30 days.
-- Rate limits, Secure cookies and HSTS behind HTTPS, CodeQL scanning, Dependabot and `npm audit` in CI.
+- Rate limits, a daily cap on new accounts per address (free credits cannot be farmed), Secure cookies and HSTS
+  behind HTTPS, no stack traces sent to browsers, CodeQL scanning, Dependabot and `npm audit` in CI.
 
 ### Speed and operations
 - Spring Boot ready for sign-in in about 5 seconds (packaged jar, lazy beans, class-data sharing).

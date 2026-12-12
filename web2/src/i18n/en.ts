@@ -540,6 +540,7 @@ export const en = {
   "err.invalid_name": "Enter your name (2 to 60 characters).",
   "err.password_mismatch": "The two passwords do not match.",
   "err.too_many_requests": "Too many attempts. Wait a minute and try again.",
+  "err.signup_limit": "Too many new accounts from your network today. Try again tomorrow, or sign in to an existing account.",
   "err.auth_unavailable": "Accounts are unavailable right now. Start the Spring Boot service and try again.",
   "err.unauthorized": "Please sign in first.",
   "err.network": "Cannot reach the server. Is it still running?",

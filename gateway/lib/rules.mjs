@@ -75,3 +75,18 @@ export function rateLimited(ip, now = Date.now(), limit = 10, windowMs = 60_000)
   return recent.length > limit;
 }
 
+/** Free credits come with every account, so new accounts are capped per address and per day
+ * (BUGSMITH_SIGNUPS_PER_DAY, default 3) to stop scripts from farming them. */
+const signups = new Map(); // address -> { day, count }
+export function signupAllowed(ip, perDay = Number(process.env.BUGSMITH_SIGNUPS_PER_DAY || 3), now = Date.now()) {
+  const day = Math.floor(now / 86_400_000);
+  const s = signups.get(ip);
+  return !s || s.day !== day || s.count < perDay;
+}
+export function recordSignup(ip, now = Date.now()) {
+  const day = Math.floor(now / 86_400_000);
+  const s = signups.get(ip);
+  signups.set(ip, s && s.day === day ? { day, count: s.count + 1 } : { day, count: 1 });
+  if (signups.size > 50_000) signups.clear(); // bound memory under abuse
+}
+

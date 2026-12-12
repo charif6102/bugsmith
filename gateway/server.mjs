@@ -15,6 +15,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { recordSignup, signupAllowed } from "./lib/rules.mjs";
 import { CODE_FILE, COST_PER_ATTEMPT, FIX_IGNORE, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, codeLines, countLines, fail, fixCost, isPaidModel, pyLines, rateLimit, rateLimited, sizeUnits } from "./lib/rules.mjs";
 export { COST_PER_ATTEMPT, FIX_LIMITS, RATE_RULES, SIZE_TIERS, checkUpload, codeLines, fixCost, pyLines, rateLimit, rateLimited, sizeUnits };
 import { compare, loadRunDetail, overview, safeName, summarize, taskDifficulty, publicRun, loadRuns } from "./lib/data.mjs";
@@ -122,6 +123,10 @@ const PASSWORD_ROUTES = new Set(["/api/auth/login", "/api/auth/register", "/api/
 async function forwardAuth(req, res, p) {
   if (req.method === "POST" && PASSWORD_ROUTES.has(p)
       && rateLimited(clientIp(req))) { metrics.rateLimited += 1; return json(res, { error: "too_many_requests" }, 429); }
+  const registering = req.method === "POST" && p === "/api/auth/register";
+  // People on this machine (you, testing) are not capped; visitors are counted by their own address.
+  const capped = registering && !isLoopback(clientIp(req));
+  if (capped && !signupAllowed(clientIp(req))) return json(res, { error: "signup_limit" }, 429);
   // Deleting an account also deletes the code that person uploaded; their data export includes their fixes.
   const who = (p === "/api/auth/delete" && req.method === "POST") || p === "/api/auth/export" ? await currentUser(req) : null;
   const body = ["POST", "PATCH", "PUT"].includes(req.method) ? JSON.stringify(await readBody(req, 10_000)) : undefined;
@@ -137,6 +142,7 @@ async function forwardAuth(req, res, p) {
     const cookies = r.headers.getSetCookie?.() ?? [];
     if (cookies.length) extra["Set-Cookie"] = cookies;
     if (who && r.ok && p === "/api/auth/delete") forgetFixes(who);
+    if (capped && r.ok) recordSignup(clientIp(req));
     if (who && r.ok && p === "/api/auth/export") {
       const data = JSON.parse(text);
       data.fixes = [...fixes.values()].filter((f) => owns(who, f)).map(({ id, name, issue, model, strategy, startedAt, status, charged, result, feedback, parent }) =>

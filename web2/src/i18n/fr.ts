@@ -542,6 +542,7 @@ export const fr: Dict = {
   "err.invalid_name": "Saisissez votre nom (2 à 60 caractères).",
   "err.password_mismatch": "Les deux mots de passe ne correspondent pas.",
   "err.too_many_requests": "Trop de tentatives. Attendez une minute et réessayez.",
+  "err.signup_limit": "Trop de nouveaux comptes depuis votre réseau aujourd'hui. Réessayez demain, ou connectez-vous à un compte existant.",
   "err.auth_unavailable": "Les comptes sont indisponibles pour le moment. Démarrez le service Spring Boot et réessayez.",
   "err.unauthorized": "Veuillez d'abord vous connecter.",
   "err.network": "Impossible de joindre le serveur. Est-il toujours démarré ?",
